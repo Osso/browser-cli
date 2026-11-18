@@ -18,6 +18,7 @@ Broker integration is deliberately credential-free: browser-cli sends only a nam
 ## Architecture
 
 - Connects to Chrome via CDP HTTP endpoint (`/json`) to discover targets
+- Auto-start launches no startup URL and refuses a `--user-data-dir` profile that a running Chromium browser process already uses; a second launch would only forward to the live browser, open a tab, and never enable the debug port
 - Uses WebSocket for CDP commands (tokio-tungstenite)
 - `CdpConnection` struct manages WebSocket and message IDs
 - Commands use CSS selectors for element targeting

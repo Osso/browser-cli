@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use futures::{SinkExt, StreamExt};
 use serde::Deserialize;
 use std::ffi::OsString;
@@ -338,8 +338,37 @@ fn chrome_launch_args(
     if wayland_display.is_some_and(|display| !display.is_empty()) {
         args.push(OsString::from("--ozone-platform=wayland"));
     }
-    args.push(OsString::from("about:blank"));
     args
+}
+
+/// Chromium writes `<profile>/SingletonLock` as a symlink to `<hostname>-<pid>`
+/// while a browser process holds the profile. A launch for that profile would
+/// only forward to the live browser, open a tab, and never enable the debug port.
+fn lock_holder_pid(lock_target: &str) -> Option<u32> {
+    let (_, pid) = lock_target.rsplit_once('-')?;
+    pid.parse().ok()
+}
+
+fn profile_holder_pid(profile: &Path) -> Option<u32> {
+    let target = std::fs::read_link(profile.join("SingletonLock")).ok()?;
+    let pid = lock_holder_pid(target.to_str()?)?;
+    process_is_running(pid).then_some(pid)
+}
+
+#[cfg(unix)]
+fn process_is_running(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    // SAFETY: signal 0 performs only an existence and permission check.
+    let alive = unsafe { libc::kill(pid, 0) } == 0;
+    let denied = std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+    alive || denied
+}
+
+#[cfg(not(unix))]
+fn process_is_running(_pid: u32) -> bool {
+    false
 }
 
 fn apply_wayland_session(command: &mut Command, session: Option<&WaylandSession>) {
@@ -353,14 +382,27 @@ fn apply_wayland_session(command: &mut Command, session: Option<&WaylandSession>
     }
 }
 
+fn refuse_running_profile(profile: &Path, port: u16) -> Result<()> {
+    let Some(pid) = profile_holder_pid(profile) else {
+        return Ok(());
+    };
+    bail!(
+        "Chromium already runs with profile {} (pid {pid}) without remote debugging on port {port}. \
+         Close it and retry, or start it with --remote-debugging-port={port}.",
+        profile.display()
+    )
+}
+
 fn start_chrome(config: &BrowserConfig) -> Result<()> {
     let chrome = find_chrome_executable().context("Chrome not found in PATH")?;
-    let mut command = Command::new(&chrome);
-    detach_from_parent(&mut command);
     let user_data_dir = config
         .user_data_dir
         .as_deref()
         .unwrap_or_else(|| default_user_data_dir(&chrome));
+    refuse_running_profile(user_data_dir, config.port)?;
+
+    let mut command = Command::new(&chrome);
+    detach_from_parent(&mut command);
 
     let wayland_session = discover_wayland_session();
     apply_wayland_session(&mut command, wayland_session.as_ref());
@@ -657,11 +699,13 @@ mod eval_tests {
 mod tests {
     use super::{
         WaylandSession, apply_wayland_session, chrome_launch_args, default_user_data_dir,
-        discover_wayland_session_with, is_live_unix_socket, resolve_dbus_address_with,
-        resolve_wayland_display, select_wayland_runtime_dir, wayland_socket_names,
+        discover_wayland_session_with, is_live_unix_socket, lock_holder_pid, profile_holder_pid,
+        resolve_dbus_address_with, resolve_wayland_display, select_wayland_runtime_dir,
+        wayland_socket_names,
     };
     use std::ffi::OsString;
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    use std::os::unix::fs::symlink;
     use std::os::unix::net::UnixListener;
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -706,10 +750,33 @@ mod tests {
         )));
         assert!(args.contains(&OsString::from("--no-first-run")));
         assert!(args.contains(&OsString::from("--no-default-browser-check")));
-        assert_eq!(
-            args.last().and_then(|arg| arg.to_str()),
-            Some("about:blank")
+    }
+
+    #[test]
+    fn chrome_launch_args_open_no_startup_tab() {
+        let args = chrome_launch_args(9222, None, Path::new("/tmp/profile"));
+
+        assert!(
+            args.iter()
+                .all(|arg| arg.to_string_lossy().starts_with("--")),
+            "{args:?}"
         );
+    }
+
+    #[test]
+    fn lock_target_yields_the_holder_pid() {
+        assert_eq!(lock_holder_pid("aso-4242"), Some(4242));
+        assert_eq!(lock_holder_pid("my-host-name-77"), Some(77));
+        assert_eq!(lock_holder_pid("linked"), None);
+        assert_eq!(lock_holder_pid("aso-"), None);
+    }
+
+    #[test]
+    fn stale_lock_from_a_dead_process_is_not_a_holder() {
+        let profile = create_test_runtime_dir();
+        symlink("aso-2147483647", profile.join("SingletonLock")).unwrap();
+
+        assert_eq!(profile_holder_pid(&profile), None);
     }
 
     #[test]

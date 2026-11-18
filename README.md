@@ -25,10 +25,21 @@ cargo install --git https://github.com/Osso/browser-cli
 
 `browser-cli` connects to an existing Chrome/Chromium instance with remote
 debugging enabled when one is available. If none is listening, it starts the
-browser itself. To start one manually:
+browser itself without an extra startup tab. To start one manually:
 
 ```bash
 google-chrome-stable --remote-debugging-port=9222
+```
+
+Chromium serves one browser process per profile and routes a second launch to
+the live browser, which opens a tab and never enables the requested debugging
+port. When `browser-cli` finds a Chromium process that already uses the target
+profile, it reports the process and exits instead of launching:
+
+```
+Error: Chromium already runs with profile /home/osso/.config/chromium (pid 4242)
+without remote debugging on port 9222. Close it and retry, or start it with
+--remote-debugging-port=9222.
 ```
 
 When `browser-cli` starts a browser itself, it uses
@@ -42,7 +53,7 @@ browser-cli --user-data-dir ~/.local/share/browser-cli/profile open https://exam
 Remote debugging exposes the connected profile's authenticated browser state
 to automation. Before asking `browser-cli` to auto-start a browser with a
 profile, fully close every Chromium process using that profile; concurrent
-access can corrupt or lock it.
+access can corrupt or lock it, and auto-start refuses that launch.
 
 When `browser-cli` starts Chrome itself, it uses native Chromium Wayland when
 `WAYLAND_DISPLAY` is non-empty. If desktop variables are missing (for example,
