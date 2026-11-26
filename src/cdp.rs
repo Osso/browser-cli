@@ -118,18 +118,21 @@ impl CdpConnection {
     }
 }
 
-fn find_chrome_executable() -> Option<&'static str> {
+/// Resolves the first installed Chromium/Chrome to its absolute path.
+/// `chromium` comes first so Ubuntu resolves to `/snap/bin/chromium` instead of
+/// the `/usr/bin/chromium-browser` shell wrapper, which hides the snap.
+fn find_chrome_executable() -> Option<PathBuf> {
     const CANDIDATES: &[&str] = &[
-        "chromium-browser",
         "chromium",
+        "chromium-browser",
         "google-chrome-stable",
         "google-chrome",
     ];
-    CANDIDATES.iter().copied().find(|candidate| {
-        Command::new("which")
-            .arg(candidate)
-            .output()
-            .is_ok_and(|output| output.status.success())
+    CANDIDATES.iter().find_map(|candidate| {
+        let output = Command::new("which").arg(candidate).output().ok()?;
+        let path = String::from_utf8(output.stdout).ok()?;
+        let path = path.trim();
+        (output.status.success() && !path.is_empty()).then(|| PathBuf::from(path))
     })
 }
 
@@ -297,6 +300,17 @@ fn wayland_socket_names(_runtime_dir: &Path) -> Vec<String> {
 }
 
 const DEFAULT_CHROMIUM_USER_DATA_DIR: &str = "/home/osso/.config/chromium";
+/// Snap confinement denies hidden directories in $HOME, so snap Chromium
+/// cannot lock a profile in ~/.config; use the snap's own profile location.
+const SNAP_CHROMIUM_USER_DATA_DIR: &str = "/home/osso/snap/chromium/common/chromium";
+
+fn default_user_data_dir(chrome: &Path) -> &'static Path {
+    if chrome.starts_with("/snap") {
+        Path::new(SNAP_CHROMIUM_USER_DATA_DIR)
+    } else {
+        Path::new(DEFAULT_CHROMIUM_USER_DATA_DIR)
+    }
+}
 
 pub struct BrowserConfig {
     pub port: u16,
@@ -307,13 +321,10 @@ pub struct BrowserConfig {
 fn chrome_launch_args(
     port: u16,
     wayland_display: Option<&str>,
-    user_data_dir: Option<&Path>,
+    user_data_dir: &Path,
 ) -> Vec<OsString> {
-    let data_dir = user_data_dir
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from(DEFAULT_CHROMIUM_USER_DATA_DIR));
     let mut user_data_argument = OsString::from("--user-data-dir=");
-    user_data_argument.push(data_dir.as_os_str());
+    user_data_argument.push(user_data_dir.as_os_str());
     let mut args = vec![
         OsString::from(format!("--remote-debugging-port={}", port)),
         user_data_argument,
@@ -344,8 +355,12 @@ fn apply_wayland_session(command: &mut Command, session: Option<&WaylandSession>
 
 fn start_chrome(config: &BrowserConfig) -> Result<()> {
     let chrome = find_chrome_executable().context("Chrome not found in PATH")?;
-    let mut command = Command::new(chrome);
+    let mut command = Command::new(&chrome);
     detach_from_parent(&mut command);
+    let user_data_dir = config
+        .user_data_dir
+        .as_deref()
+        .unwrap_or_else(|| default_user_data_dir(&chrome));
 
     let wayland_session = discover_wayland_session();
     apply_wayland_session(&mut command, wayland_session.as_ref());
@@ -356,7 +371,7 @@ fn start_chrome(config: &BrowserConfig) -> Result<()> {
             wayland_session
                 .as_ref()
                 .map(|session| session.display.as_str()),
-            config.user_data_dir.as_deref(),
+            user_data_dir,
         ))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -641,9 +656,9 @@ mod eval_tests {
 #[cfg(test)]
 mod tests {
     use super::{
-        WaylandSession, apply_wayland_session, chrome_launch_args, discover_wayland_session_with,
-        is_live_unix_socket, resolve_dbus_address_with, resolve_wayland_display,
-        select_wayland_runtime_dir, wayland_socket_names,
+        WaylandSession, apply_wayland_session, chrome_launch_args, default_user_data_dir,
+        discover_wayland_session_with, is_live_unix_socket, resolve_dbus_address_with,
+        resolve_wayland_display, select_wayland_runtime_dir, wayland_socket_names,
     };
     use std::ffi::OsString;
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -662,8 +677,28 @@ mod tests {
     }
 
     #[test]
+    fn native_chromium_uses_config_profile() {
+        assert_eq!(
+            default_user_data_dir(Path::new("/usr/bin/chromium")),
+            Path::new("/home/osso/.config/chromium")
+        );
+    }
+
+    #[test]
+    fn snap_chromium_uses_snap_profile() {
+        assert_eq!(
+            default_user_data_dir(Path::new("/snap/bin/chromium")),
+            Path::new("/home/osso/snap/chromium/common/chromium")
+        );
+    }
+
+    #[test]
     fn chrome_launch_args_use_default_chromium_profile() {
-        let args = chrome_launch_args(9222, None, None);
+        let args = chrome_launch_args(
+            9222,
+            None,
+            default_user_data_dir(Path::new("/usr/bin/chromium")),
+        );
 
         assert!(args.contains(&OsString::from("--remote-debugging-port=9222")));
         assert!(args.contains(&OsString::from(
@@ -679,7 +714,7 @@ mod tests {
 
     #[test]
     fn chrome_launch_args_use_explicit_profile() {
-        let args = chrome_launch_args(9222, None, Some(Path::new("/tmp/custom-profile")));
+        let args = chrome_launch_args(9222, None, Path::new("/tmp/custom-profile"));
 
         assert!(args.contains(&OsString::from("--user-data-dir=/tmp/custom-profile")));
         assert!(!args.contains(&OsString::from(
@@ -691,7 +726,7 @@ mod tests {
     fn chrome_launch_args_preserve_non_utf8_profile_path() {
         let path = PathBuf::from(OsString::from_vec(b"/tmp/profile-\xff".to_vec()));
 
-        let args = chrome_launch_args(9222, None, Some(&path));
+        let args = chrome_launch_args(9222, None, &path);
         let profile_arg = args
             .iter()
             .find(|arg| arg.as_os_str().as_bytes().starts_with(b"--user-data-dir="))
@@ -705,14 +740,14 @@ mod tests {
 
     #[test]
     fn chrome_launch_args_use_native_wayland_when_available() {
-        let args = chrome_launch_args(9222, Some("wayland-1"), None);
+        let args = chrome_launch_args(9222, Some("wayland-1"), Path::new("/tmp/profile"));
 
         assert!(args.contains(&OsString::from("--ozone-platform=wayland")));
     }
 
     #[test]
     fn chrome_launch_args_preserve_x11_without_wayland() {
-        let args = chrome_launch_args(9222, None, None);
+        let args = chrome_launch_args(9222, None, Path::new("/tmp/profile"));
 
         assert!(
             !args
@@ -723,7 +758,7 @@ mod tests {
 
     #[test]
     fn chrome_launch_args_preserve_x11_for_empty_wayland_display() {
-        let args = chrome_launch_args(9222, Some(""), None);
+        let args = chrome_launch_args(9222, Some(""), Path::new("/tmp/profile"));
 
         assert!(
             !args
