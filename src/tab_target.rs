@@ -1,6 +1,7 @@
 //! Per-agent tab targeting. Every page command acts on one explicit tab:
 //! `--tab <targetId>` names it directly, `--session <key>` binds the key to a
-//! dedicated background tab persisted in the session store.
+//! dedicated background tab persisted in the session store. Only `open`
+//! creates a session's tab; every other command needs a live one.
 
 use crate::cdp::TargetJson;
 use anyhow::{Context, Result, bail};
@@ -26,26 +27,26 @@ pub fn tab_selector(tab: Option<String>, session: Option<String>) -> Result<Opti
     }
 }
 
-#[derive(Debug, PartialEq)]
-pub enum TabChoice {
-    Use(TargetJson),
-    /// The session has no live tab; create a background tab and bind it.
-    CreateForSession,
-}
-
+/// The selected live tab. A session without one (never opened, or its tab
+/// closed) fails: only `open` may create the session's tab.
 pub fn choose_tab(
     targets: &[TargetJson],
     selector: &TabSelector,
     bound_target_id: Option<&str>,
-) -> Result<TabChoice> {
+) -> Result<TargetJson> {
     match selector {
         TabSelector::Tab(id) => find_target(targets, id)
-            .map(TabChoice::Use)
             .with_context(|| format!("Tab {id} is not open. Run `browser-cli tabs list`.")),
-        TabSelector::Session(_) => Ok(bound_target_id
-            .and_then(|id| find_target(targets, id))
-            .map_or(TabChoice::CreateForSession, TabChoice::Use)),
+        TabSelector::Session(session) => live_session_tab(targets, bound_target_id)
+            .with_context(|| format!("session '{session}' has no tab; run 'open <url>' first")),
     }
+}
+
+pub fn live_session_tab(
+    targets: &[TargetJson],
+    bound_target_id: Option<&str>,
+) -> Option<TargetJson> {
+    bound_target_id.and_then(|id| find_target(targets, id))
 }
 
 fn find_target(targets: &[TargetJson], id: &str) -> Option<TargetJson> {
@@ -155,7 +156,7 @@ mod tests {
             target("MINE", "https://b.example/"),
         ];
         let choice = choose_tab(&targets, &TabSelector::Tab("MINE".into()), None).unwrap();
-        assert_eq!(choice, TabChoice::Use(targets[1].clone()));
+        assert_eq!(choice, targets[1]);
     }
 
     #[test]
@@ -173,21 +174,20 @@ mod tests {
         ];
         let choice =
             choose_tab(&targets, &TabSelector::Session("s1".into()), Some("MINE")).unwrap();
-        assert_eq!(choice, TabChoice::Use(targets[1].clone()));
+        assert_eq!(choice, targets[1]);
     }
 
     #[test]
-    fn session_without_live_binding_creates_a_new_tab() {
+    fn session_without_live_binding_fails_and_names_open() {
         let targets = [target("OTHER", "https://a.example/")];
         let session = TabSelector::Session("s1".into());
-        assert_eq!(
-            choose_tab(&targets, &session, None).unwrap(),
-            TabChoice::CreateForSession
-        );
-        assert_eq!(
-            choose_tab(&targets, &session, Some("CLOSED")).unwrap(),
-            TabChoice::CreateForSession
-        );
+        for bound in [None, Some("CLOSED")] {
+            let error = choose_tab(&targets, &session, bound).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "session 's1' has no tab; run 'open <url>' first"
+            );
+        }
     }
 
     #[test]

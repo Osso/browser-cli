@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::tab_target::{MISSING_SELECTOR, SessionStore, TabChoice, TabSelector, choose_tab};
+use crate::tab_target::{
+    MISSING_SELECTOR, SessionStore, TabSelector, choose_tab, live_session_tab,
+};
 
 #[cfg(unix)]
 unsafe extern "C" {
@@ -447,11 +449,18 @@ async fn chrome_is_running(port: u16) -> bool {
     reqwest::get(&url).await.is_ok()
 }
 
-async fn get_all_targets(port: u16) -> Result<Vec<TargetJson>> {
+/// Page targets of the running browser. Never starts one: only `open` with a
+/// `--session` auto-starts the browser, because it creates the tab to act on.
+pub async fn get_targets(port: u16) -> Result<Vec<TargetJson>> {
     let url = format!("http://127.0.0.1:{}/json", port);
     let targets: Vec<TargetJson> = reqwest::get(&url)
         .await
-        .context("Failed to connect to Chrome")?
+        .with_context(|| {
+            format!(
+                "No browser with remote debugging on port {port}. \
+                 Run `browser-cli --session <key> open <url>` to start one."
+            )
+        })?
         .json()
         .await?;
     Ok(targets
@@ -460,46 +469,22 @@ async fn get_all_targets(port: u16) -> Result<Vec<TargetJson>> {
         .collect())
 }
 
-pub async fn create_new_tab(port: u16, url: &str) -> Result<TargetJson> {
-    let endpoint = format!(
-        "http://127.0.0.1:{}/json/new?{}",
-        port,
-        urlencoding::encode(url)
+async fn launch_browser_if_needed(config: &BrowserConfig) -> Result<()> {
+    if chrome_is_running(config.port).await {
+        return Ok(());
+    }
+    eprintln!(
+        "Starting Chrome with remote debugging on port {}...",
+        config.port
     );
-    let target: TargetJson = reqwest::get(&endpoint)
-        .await
-        .context("Failed to create new tab")?
-        .json()
-        .await?;
-    Ok(target)
-}
-
-pub async fn get_targets(config: &BrowserConfig) -> Result<Vec<TargetJson>> {
-    if !chrome_is_running(config.port).await {
-        eprintln!(
-            "Starting Chrome with remote debugging on port {}...",
-            config.port
-        );
-        start_chrome(config)?;
-
-        for _ in 0..50 {
-            tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-            if chrome_is_running(config.port).await {
-                break;
-            }
-        }
-
-        if !chrome_is_running(config.port).await {
-            anyhow::bail!("Chrome started but failed to connect after 5 seconds");
+    start_chrome(config)?;
+    for _ in 0..50 {
+        tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+        if chrome_is_running(config.port).await {
+            return Ok(());
         }
     }
-
-    let mut targets = get_all_targets(config.port).await?;
-    if targets.is_empty() {
-        let new_target = create_new_tab(config.port, "about:blank").await?;
-        targets.push(new_target);
-    }
-    Ok(targets)
+    bail!("Chrome started but failed to connect after 5 seconds")
 }
 
 /// Browser-level CDP connection for `Target.*` commands; never tied to a tab.
@@ -543,11 +528,7 @@ pub async fn create_background_tab(config: &BrowserConfig, url: &str) -> Result<
 
 async fn wait_for_listed_target(port: u16, id: &str) -> Result<TargetJson> {
     for _ in 0..30 {
-        if let Some(target) = get_all_targets(port)
-            .await?
-            .into_iter()
-            .find(|t| t.id == id)
-        {
+        if let Some(target) = get_targets(port).await?.into_iter().find(|t| t.id == id) {
             return Ok(target);
         }
         tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
@@ -555,29 +536,60 @@ async fn wait_for_listed_target(port: u16, id: &str) -> Result<TargetJson> {
     bail!("New tab {id} did not appear in the target list")
 }
 
-/// The tab this invocation acts on: `--tab`, or the `--session` tab (created on first use).
+/// The live tab this invocation acts on: `--tab`, or the `--session` tab. Never creates one.
 pub async fn selected_target(config: &BrowserConfig) -> Result<TargetJson> {
+    select_target(config, &SessionStore::default_location()?).await
+}
+
+async fn select_target(config: &BrowserConfig, store: &SessionStore) -> Result<TargetJson> {
     let selector = config.tab.as_ref().context(MISSING_SELECTOR)?;
-    let targets = get_targets(config).await?;
-    let store = SessionStore::default_location()?;
+    let targets = get_targets(config.port).await?;
     let bound = match selector {
         TabSelector::Session(session) => store.bound_target(session)?,
         TabSelector::Tab(_) => None,
     };
-    match choose_tab(&targets, selector, bound.as_deref())? {
-        TabChoice::Use(target) => Ok(target),
-        TabChoice::CreateForSession => {
-            let target = create_background_tab(config, "about:blank").await?;
-            if let TabSelector::Session(session) = selector {
-                store.bind(session, &target.id)?;
-            }
-            Ok(target)
+    choose_tab(&targets, selector, bound.as_deref())
+}
+
+/// `open`: navigate the selected live tab. A session without one gets a new
+/// background tab created directly at `url`, never at about:blank.
+pub async fn open_url(config: &BrowserConfig, url: &str) -> Result<CdpConnection> {
+    open_url_with(config, &SessionStore::default_location()?, url).await
+}
+
+async fn open_url_with(
+    config: &BrowserConfig,
+    store: &SessionStore,
+    url: &str,
+) -> Result<CdpConnection> {
+    let selector = config.tab.as_ref().context(MISSING_SELECTOR)?;
+    let TabSelector::Session(session) = selector else {
+        return navigate_target(&select_target(config, store).await?, url).await;
+    };
+    launch_browser_if_needed(config).await?;
+    let targets = get_targets(config.port).await?;
+    match live_session_tab(&targets, store.bound_target(session)?.as_deref()) {
+        Some(target) => navigate_target(&target, url).await,
+        None => {
+            let target = create_background_tab(config, url).await?;
+            store.bind(session, &target.id)?;
+            connect_target(&target).await
         }
     }
 }
 
+async fn navigate_target(target: &TargetJson, url: &str) -> Result<CdpConnection> {
+    let mut cdp = connect_target(target).await?;
+    cdp.send("Page.navigate", serde_json::json!({ "url": url }))
+        .await?;
+    Ok(cdp)
+}
+
 pub async fn connect_selected(config: &BrowserConfig) -> Result<CdpConnection> {
-    let target = selected_target(config).await?;
+    connect_target(&selected_target(config).await?).await
+}
+
+async fn connect_target(target: &TargetJson) -> Result<CdpConnection> {
     let ws_url = target
         .web_socket_debugger_url
         .as_ref()
@@ -587,8 +599,9 @@ pub async fn connect_selected(config: &BrowserConfig) -> Result<CdpConnection> {
 
 #[cfg(test)]
 mod tab_lifecycle_tests {
-    use super::{BrowserConfig, create_background_tab};
+    use super::{BrowserConfig, create_background_tab, open_url_with, select_target};
     use crate::fake_cdp::FakeChrome;
+    use crate::tab_target::{SessionStore, TabSelector};
 
     fn config(port: u16) -> BrowserConfig {
         BrowserConfig {
@@ -596,6 +609,161 @@ mod tab_lifecycle_tests {
             user_data_dir: None,
             tab: None,
         }
+    }
+
+    fn session_config(port: u16, session: &str) -> BrowserConfig {
+        BrowserConfig {
+            tab: Some(TabSelector::Session(session.to_string())),
+            ..config(port)
+        }
+    }
+
+    /// A session store in its own temporary directory, removed on drop.
+    struct TempStore(SessionStore, std::path::PathBuf);
+
+    impl std::ops::Deref for TempStore {
+        type Target = SessionStore;
+        fn deref(&self) -> &SessionStore {
+            &self.0
+        }
+    }
+
+    impl Drop for TempStore {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.1);
+        }
+    }
+
+    fn temp_store() -> TempStore {
+        let dir = std::env::temp_dir().join(format!(
+            "browser-cli-lifecycle-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        TempStore(SessionStore::new(dir.clone()), dir)
+    }
+
+    fn methods(chrome: &FakeChrome) -> Vec<String> {
+        chrome
+            .calls()
+            .into_iter()
+            .map(|(connection, method, _)| format!("{connection} {method}"))
+            .collect()
+    }
+
+    fn targets(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(id, url)| (id.to_string(), url.to_string()))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn open_creates_the_missing_session_tab_directly_at_the_url() {
+        let chrome = FakeChrome::start(&[("USER", "https://user.example/")]).await;
+        let store = temp_store();
+
+        open_url_with(
+            &session_config(chrome.port, "k"),
+            &store,
+            "https://a.example/",
+        )
+        .await
+        .unwrap();
+
+        let (_, _, create) = &chrome.calls()[0];
+        assert_eq!(create["url"], "https://a.example/");
+        assert_eq!(create["background"], true);
+        assert_eq!(methods(&chrome), ["browser Target.createTarget"]);
+        assert_eq!(
+            chrome.open_targets(),
+            targets(&[
+                ("USER", "https://user.example/"),
+                ("CREATED1", "https://a.example/")
+            ])
+        );
+        assert_eq!(
+            store.bound_target("k").unwrap().as_deref(),
+            Some("CREATED1")
+        );
+    }
+
+    #[tokio::test]
+    async fn open_replaces_a_stale_session_tab_directly_at_the_url() {
+        let chrome = FakeChrome::start(&[("USER", "https://user.example/")]).await;
+        let store = temp_store();
+        store.bind("k", "CLOSED").unwrap();
+
+        open_url_with(
+            &session_config(chrome.port, "k"),
+            &store,
+            "https://a.example/",
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(methods(&chrome), ["browser Target.createTarget"]);
+        assert_eq!(chrome.open_targets()[1].1, "https://a.example/");
+        assert_eq!(
+            store.bound_target("k").unwrap().as_deref(),
+            Some("CREATED1")
+        );
+    }
+
+    #[tokio::test]
+    async fn open_navigates_the_live_session_tab_without_creating_one() {
+        let chrome = FakeChrome::start(&[
+            ("USER", "https://user.example/"),
+            ("MINE", "https://old.example/"),
+        ])
+        .await;
+        let store = temp_store();
+        store.bind("k", "MINE").unwrap();
+
+        open_url_with(
+            &session_config(chrome.port, "k"),
+            &store,
+            "https://a.example/",
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(methods(&chrome), ["MINE Page.navigate"]);
+        assert_eq!(
+            chrome.open_targets(),
+            targets(&[
+                ("USER", "https://user.example/"),
+                ("MINE", "https://a.example/")
+            ])
+        );
+    }
+
+    #[tokio::test]
+    async fn page_command_on_a_session_without_a_live_tab_fails_and_creates_nothing() {
+        let chrome = FakeChrome::start(&[("USER", "https://user.example/")]).await;
+        let unbound = temp_store();
+        let stale = temp_store();
+        stale.bind("k", "CLOSED").unwrap();
+
+        for store in [&unbound, &stale] {
+            let error = select_target(&session_config(chrome.port, "k"), store)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "session 'k' has no tab; run 'open <url>' first"
+            );
+        }
+
+        assert_eq!(methods(&chrome), Vec::<String>::new());
+        assert_eq!(
+            chrome.open_targets(),
+            targets(&[("USER", "https://user.example/")])
+        );
+        assert_eq!(unbound.bound_target("k").unwrap(), None);
     }
 
     #[tokio::test]

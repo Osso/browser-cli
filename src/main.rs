@@ -35,7 +35,7 @@ struct Cli {
     #[arg(long, global = true)]
     tab: Option<String>,
 
-    /// Act on this session's dedicated background tab, created on first use. Defaults to $BROWSER_CLI_SESSION.
+    /// Act on this session's dedicated background tab, created by `open`. Defaults to $BROWSER_CLI_SESSION.
     #[arg(long, global = true)]
     session: Option<String>,
 

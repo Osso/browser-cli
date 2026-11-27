@@ -20,10 +20,7 @@ pub async fn cmd_open(config: &BrowserConfig, url: String, json: bool) -> Result
     } else {
         format!("https://{}", url)
     };
-    let mut cdp = cdp::connect_selected(config).await?;
-
-    cdp.send("Page.navigate", serde_json::json!({ "url": url }))
-        .await?;
+    let mut cdp = cdp::open_url(config, &url).await?;
     tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
 
     let title = cdp.eval("document.title").await?;
@@ -389,7 +386,7 @@ pub async fn cmd_tabs(
 }
 
 async fn print_tab_list(config: &BrowserConfig, json: bool) -> Result<()> {
-    let targets = cdp::get_targets(config).await?;
+    let targets = cdp::get_targets(config.port).await?;
     let selected = selected_tab_id(config)?;
     if json {
         let tabs: Vec<_> = targets
@@ -461,7 +458,7 @@ async fn bind_session_tab(config: &BrowserConfig, idx: usize) -> Result<()> {
         }
         None => bail!(MISSING_SELECTOR),
     };
-    let targets = cdp::get_targets(config).await?;
+    let targets = cdp::get_targets(config.port).await?;
     let target = targets.get(idx).context("Tab index out of range")?;
     SessionStore::default_location()?.bind(session, &target.id)?;
     println!(

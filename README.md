@@ -120,7 +120,8 @@ browser-cli --session <key> open https://example.com   # or BROWSER_CLI_SESSION=
 browser-cli --tab <targetId> get url                     # or BROWSER_CLI_TAB=<targetId>
 ```
 
-- `--session` binds the key to its own background tab, created on first use and stored in `$XDG_STATE_HOME/browser-cli/sessions` (default `~/.local/state/...`). A closed tab is replaced on next use.
+- `--session` binds the key to its own background tab, stored in `$XDG_STATE_HOME/browser-cli/sessions` (default `~/.local/state/...`). Only `open` creates that tab, directly at the requested URL; it also replaces a tab that was closed. Every other page command on a session without a live tab fails with `session '<key>' has no tab; run 'open <url>' first` and creates nothing.
+- Only `open` with `--session` auto-starts the browser. Other commands fail when no browser listens on the port.
 - `--tab` names an existing CDP target ID (shown by `tabs list`); a closed tab fails instead of falling back.
 - Explicit flags override the environment pair. `--tab` and `--session` together are rejected.
 - Pi sets `BROWSER_CLI_SESSION=<sessionId>:<agentId>` for its browser-cli tool automatically.
