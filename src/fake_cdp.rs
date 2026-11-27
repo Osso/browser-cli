@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+use tokio_tungstenite::tungstenite::handshake::server::{
+    Callback, ErrorResponse, Request, Response,
+};
 
 struct FakeTarget {
     id: String,
@@ -131,11 +133,8 @@ async fn serve_ws(listener: TcpListener, state: Arc<Mutex<State>>) {
 
 async fn answer_ws(stream: TcpStream, state: Arc<Mutex<State>>) {
     let mut path = String::new();
-    let capture_path = |request: &Request, response: Response| {
-        path = request.uri().path().to_string();
-        Ok(response)
-    };
-    let Ok(mut ws) = tokio_tungstenite::accept_hdr_async(stream, capture_path).await else {
+    let Ok(mut ws) = tokio_tungstenite::accept_hdr_async(stream, CapturePath(&mut path)).await
+    else {
         return;
     };
     let connection = path.rsplit('/').next().unwrap_or("").to_string();
@@ -157,6 +156,16 @@ async fn answer_ws(stream: TcpStream, state: Arc<Mutex<State>>) {
         if ws.send(Message::Text(reply.to_string())).await.is_err() {
             return;
         }
+    }
+}
+
+/// Records the WebSocket request path, which names the browser or page connection.
+struct CapturePath<'a>(&'a mut String);
+
+impl Callback for CapturePath<'_> {
+    fn on_request(self, request: &Request, response: Response) -> Result<Response, ErrorResponse> {
+        *self.0 = request.uri().path().to_string();
+        Ok(response)
     }
 }
 
