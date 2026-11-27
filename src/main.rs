@@ -1,6 +1,8 @@
 mod broker;
 mod cdp;
 mod commands;
+#[cfg(test)]
+mod fake_cdp;
 mod runtime;
 mod snapshot;
 #[cfg(test)]

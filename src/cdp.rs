@@ -529,8 +529,21 @@ pub async fn create_background_tab(config: &BrowserConfig, url: &str) -> Result<
     let id = result["targetId"]
         .as_str()
         .context("Chrome did not return the new tab ID")?;
+    let error = match wait_for_listed_target(config.port, id).await {
+        Ok(target) => return Ok(target),
+        Err(error) => error,
+    };
+    // Never leave an unbound tab behind: nothing could select it again.
+    browser
+        .send("Target.closeTarget", serde_json::json!({ "targetId": id }))
+        .await
+        .with_context(|| format!("{error:#}; closing new tab {id} also failed"))?;
+    Err(error.context(format!("Closed new tab {id}")))
+}
+
+async fn wait_for_listed_target(port: u16, id: &str) -> Result<TargetJson> {
     for _ in 0..30 {
-        if let Some(target) = get_all_targets(config.port)
+        if let Some(target) = get_all_targets(port)
             .await?
             .into_iter()
             .find(|t| t.id == id)
@@ -539,7 +552,7 @@ pub async fn create_background_tab(config: &BrowserConfig, url: &str) -> Result<
         }
         tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
     }
-    anyhow::bail!("New tab {id} did not appear in the target list")
+    bail!("New tab {id} did not appear in the target list")
 }
 
 /// The tab this invocation acts on: `--tab`, or the `--session` tab (created on first use).
@@ -570,6 +583,39 @@ pub async fn connect_selected(config: &BrowserConfig) -> Result<CdpConnection> {
         .as_ref()
         .context("Selected tab has no debugger URL")?;
     CdpConnection::connect(ws_url).await
+}
+
+#[cfg(test)]
+mod tab_lifecycle_tests {
+    use super::{BrowserConfig, create_background_tab};
+    use crate::fake_cdp::FakeChrome;
+
+    fn config(port: u16) -> BrowserConfig {
+        BrowserConfig {
+            port,
+            user_data_dir: None,
+            tab: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn background_tab_that_never_appears_is_closed_not_leaked() {
+        let chrome = FakeChrome::start(&[("USER", "https://user.example/")]).await;
+        chrome.stop_listing_created_targets();
+
+        let error = create_background_tab(&config(chrome.port), "https://a.example/")
+            .await
+            .unwrap_err();
+
+        assert!(
+            format!("{error:#}").contains("CREATED1 did not appear"),
+            "{error:#}"
+        );
+        assert_eq!(
+            chrome.open_targets(),
+            [("USER".to_string(), "https://user.example/".to_string())]
+        );
+    }
 }
 
 #[cfg(test)]
