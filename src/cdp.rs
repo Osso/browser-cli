@@ -469,22 +469,71 @@ pub async fn get_targets(port: u16) -> Result<Vec<TargetJson>> {
         .collect())
 }
 
-async fn launch_browser_if_needed(config: &BrowserConfig) -> Result<()> {
+/// URLs of the tab Chromium opens at startup when launched without a URL.
+const START_PAGE_URLS: &[&str] = &[
+    "chrome://newtab/",
+    "chrome://new-tab-page/",
+    "chrome://new-tab-page-third-party/",
+    "about:blank",
+];
+
+/// Starts Chromium when nothing listens on the port. Returns the start-page
+/// tabs that this launch opened; restored or other tabs are never included.
+async fn launch_browser_if_needed(config: &BrowserConfig) -> Result<Vec<String>> {
     if chrome_is_running(config.port).await {
-        return Ok(());
+        return Ok(Vec::new());
     }
     eprintln!(
         "Starting Chrome with remote debugging on port {}...",
         config.port
     );
     start_chrome(config)?;
+    wait_for_debug_port(config.port).await?;
+    Ok(start_page_ids(&wait_for_launch_tabs(config.port).await?))
+}
+
+async fn wait_for_debug_port(port: u16) -> Result<()> {
     for _ in 0..50 {
         tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-        if chrome_is_running(config.port).await {
+        if chrome_is_running(port).await {
             return Ok(());
         }
     }
     bail!("Chrome started but failed to connect after 5 seconds")
+}
+
+/// The debug port can answer before the startup tab is registered.
+async fn wait_for_launch_tabs(port: u16) -> Result<Vec<TargetJson>> {
+    for _ in 0..50 {
+        let targets = get_targets(port).await?;
+        if !targets.is_empty() {
+            return Ok(targets);
+        }
+        tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+    }
+    Ok(Vec::new())
+}
+
+fn start_page_ids(targets: &[TargetJson]) -> Vec<String> {
+    targets
+        .iter()
+        .filter(|target| START_PAGE_URLS.contains(&target.url.as_str()))
+        .map(|target| target.id.clone())
+        .collect()
+}
+
+async fn close_targets(port: u16, ids: &[String]) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let mut browser = connect_browser(port).await?;
+    for id in ids {
+        browser
+            .send("Target.closeTarget", serde_json::json!({ "targetId": id }))
+            .await
+            .with_context(|| format!("Failed to close start page {id}"))?;
+    }
+    Ok(())
 }
 
 /// Browser-level CDP connection for `Target.*` commands; never tied to a tab.
@@ -566,16 +615,30 @@ async fn open_url_with(
     let TabSelector::Session(session) = selector else {
         return navigate_target(&select_target(config, store).await?, url).await;
     };
-    launch_browser_if_needed(config).await?;
+    let start_pages = launch_browser_if_needed(config).await?;
+    open_session_url(config, store, session, url, &start_pages).await
+}
+
+/// Closes `start_pages` only after the session tab exists, so the browser
+/// window never loses its last tab and quits.
+async fn open_session_url(
+    config: &BrowserConfig,
+    store: &SessionStore,
+    session: &str,
+    url: &str,
+    start_pages: &[String],
+) -> Result<CdpConnection> {
     let targets = get_targets(config.port).await?;
-    match live_session_tab(&targets, store.bound_target(session)?.as_deref()) {
-        Some(target) => navigate_target(&target, url).await,
+    let cdp = match live_session_tab(&targets, store.bound_target(session)?.as_deref()) {
+        Some(target) => navigate_target(&target, url).await?,
         None => {
             let target = create_background_tab(config, url).await?;
             store.bind(session, &target.id)?;
-            connect_target(&target).await
+            connect_target(&target).await?
         }
-    }
+    };
+    close_targets(config.port, start_pages).await?;
+    Ok(cdp)
 }
 
 async fn navigate_target(target: &TargetJson, url: &str) -> Result<CdpConnection> {
@@ -599,7 +662,10 @@ async fn connect_target(target: &TargetJson) -> Result<CdpConnection> {
 
 #[cfg(test)]
 mod tab_lifecycle_tests {
-    use super::{BrowserConfig, create_background_tab, open_url_with, select_target};
+    use super::{
+        BrowserConfig, TargetJson, create_background_tab, open_session_url, open_url_with,
+        select_target, start_page_ids,
+    };
     use crate::fake_cdp::FakeChrome;
     use crate::tab_target::{SessionStore, TabSelector};
 
@@ -737,6 +803,58 @@ mod tab_lifecycle_tests {
             targets(&[
                 ("USER", "https://user.example/"),
                 ("MINE", "https://a.example/")
+            ])
+        );
+    }
+
+    #[test]
+    fn start_pages_are_only_new_tab_and_blank_pages() {
+        let page = |id: &str, url: &str| TargetJson {
+            id: id.to_string(),
+            title: String::new(),
+            url: url.to_string(),
+            r#type: "page".to_string(),
+            web_socket_debugger_url: None,
+        };
+        let launch_tabs = [
+            page("NTP", "chrome://newtab/"),
+            page("RESTORED", "https://mail.example/"),
+            page("GOOGLE_NTP", "chrome://new-tab-page/"),
+            page("SETTINGS", "chrome://settings/"),
+        ];
+
+        assert_eq!(start_page_ids(&launch_tabs), ["NTP", "GOOGLE_NTP"]);
+    }
+
+    #[tokio::test]
+    async fn open_after_launch_closes_the_start_page_after_the_session_tab_exists() {
+        let chrome = FakeChrome::start(&[
+            ("NTP", "chrome://newtab/"),
+            ("RESTORED", "https://mail.example/"),
+        ])
+        .await;
+        let store = temp_store();
+
+        open_session_url(
+            &session_config(chrome.port, "k"),
+            &store,
+            "k",
+            "https://a.example/",
+            &["NTP".to_string()],
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            methods(&chrome),
+            ["browser Target.createTarget", "browser Target.closeTarget"]
+        );
+        assert_eq!(chrome.calls()[1].2["targetId"], "NTP");
+        assert_eq!(
+            chrome.open_targets(),
+            targets(&[
+                ("RESTORED", "https://mail.example/"),
+                ("CREATED1", "https://a.example/")
             ])
         );
     }

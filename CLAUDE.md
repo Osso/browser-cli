@@ -30,7 +30,7 @@ Broker integration is deliberately credential-free: browser-cli sends only a nam
 - Page commands resolve their tab only through `cdp::selected_target` / `connect_selected`. Never add an active-tab or first-tab fallback; missing selection must fail.
 - New tabs are created with `Target.createTarget {background: true}` on the browser-level connection so other agents' focus is untouched.
 - Only `open` (`cdp::open_url`) creates a session's tab, directly at the URL via `Target.createTarget`; `selected_target` never creates tabs and fails for a session without a live tab.
-- Only `open` with `--session` auto-starts Chromium. Tests must not call it on a port without a browser: it launches Chromium with the real profile. Use `fake_cdp::FakeChrome` for tab lifecycle tests.
+- Only `open` with `--session` auto-starts Chromium. It closes the launch's own start page (`START_PAGE_URLS`) only after the session tab exists, so the window never loses its last tab. Tests must not call it on a port without a browser: it launches Chromium with the real profile. Use `fake_cdp::FakeChrome` for tab lifecycle tests.
 
 ## CDP Communication
 
