@@ -320,11 +320,26 @@ pub struct BrowserConfig {
     pub tab: Option<TabSelector>,
 }
 
-fn chrome_launch_args(
-    port: u16,
-    wayland_display: Option<&str>,
-    user_data_dir: &Path,
-) -> Vec<OsString> {
+/// Where Chrome draws: a Wayland or X11 session, or nowhere (a server such
+/// as agent-server has no display, where a headed Chrome exits at once).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ChromeDisplay {
+    Wayland,
+    X11,
+    Headless,
+}
+
+fn chrome_display(wayland_session: bool, x11_display: Option<&str>) -> ChromeDisplay {
+    if wayland_session {
+        ChromeDisplay::Wayland
+    } else if x11_display.is_some_and(|display| !display.is_empty()) {
+        ChromeDisplay::X11
+    } else {
+        ChromeDisplay::Headless
+    }
+}
+
+fn chrome_launch_args(port: u16, display: ChromeDisplay, user_data_dir: &Path) -> Vec<OsString> {
     let mut user_data_argument = OsString::from("--user-data-dir=");
     user_data_argument.push(user_data_dir.as_os_str());
     let mut args = vec![
@@ -337,8 +352,10 @@ fn chrome_launch_args(
         OsString::from("--disable-session-crashed-bubble"),
         OsString::from("--hide-crash-restore-bubble"),
     ];
-    if wayland_display.is_some_and(|display| !display.is_empty()) {
-        args.push(OsString::from("--ozone-platform=wayland"));
+    match display {
+        ChromeDisplay::Wayland => args.push(OsString::from("--ozone-platform=wayland")),
+        ChromeDisplay::Headless => args.push(OsString::from("--headless=new")),
+        ChromeDisplay::X11 => {}
     }
     args
 }
@@ -412,9 +429,10 @@ fn start_chrome(config: &BrowserConfig) -> Result<()> {
     command
         .args(chrome_launch_args(
             config.port,
-            wayland_session
-                .as_ref()
-                .map(|session| session.display.as_str()),
+            chrome_display(
+                wayland_session.is_some(),
+                std::env::var("DISPLAY").ok().as_deref(),
+            ),
             user_data_dir,
         ))
         .stdin(Stdio::null())
@@ -1030,10 +1048,10 @@ mod eval_tests {
 #[cfg(test)]
 mod tests {
     use super::{
-        WaylandSession, apply_wayland_session, chrome_launch_args, default_user_data_dir,
-        discover_wayland_session_with, is_live_unix_socket, lock_holder_pid, profile_holder_pid,
-        resolve_dbus_address_with, resolve_wayland_display, select_wayland_runtime_dir,
-        wayland_socket_names,
+        ChromeDisplay, WaylandSession, apply_wayland_session, chrome_display, chrome_launch_args,
+        default_user_data_dir, discover_wayland_session_with, is_live_unix_socket, lock_holder_pid,
+        profile_holder_pid, resolve_dbus_address_with, resolve_wayland_display,
+        select_wayland_runtime_dir, wayland_socket_names,
     };
     use std::ffi::OsString;
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -1072,7 +1090,7 @@ mod tests {
     fn chrome_launch_args_use_default_chromium_profile() {
         let args = chrome_launch_args(
             9222,
-            None,
+            ChromeDisplay::X11,
             default_user_data_dir(Path::new("/usr/bin/chromium")),
         );
 
@@ -1086,7 +1104,7 @@ mod tests {
 
     #[test]
     fn chrome_launch_args_open_no_startup_tab() {
-        let args = chrome_launch_args(9222, None, Path::new("/tmp/profile"));
+        let args = chrome_launch_args(9222, ChromeDisplay::X11, Path::new("/tmp/profile"));
 
         assert!(
             args.iter()
@@ -1113,7 +1131,7 @@ mod tests {
 
     #[test]
     fn chrome_launch_args_use_explicit_profile() {
-        let args = chrome_launch_args(9222, None, Path::new("/tmp/custom-profile"));
+        let args = chrome_launch_args(9222, ChromeDisplay::X11, Path::new("/tmp/custom-profile"));
 
         assert!(args.contains(&OsString::from("--user-data-dir=/tmp/custom-profile")));
         assert!(!args.contains(&OsString::from(
@@ -1125,7 +1143,7 @@ mod tests {
     fn chrome_launch_args_preserve_non_utf8_profile_path() {
         let path = PathBuf::from(OsString::from_vec(b"/tmp/profile-\xff".to_vec()));
 
-        let args = chrome_launch_args(9222, None, &path);
+        let args = chrome_launch_args(9222, ChromeDisplay::X11, &path);
         let profile_arg = args
             .iter()
             .find(|arg| arg.as_os_str().as_bytes().starts_with(b"--user-data-dir="))
@@ -1139,31 +1157,34 @@ mod tests {
 
     #[test]
     fn chrome_launch_args_use_native_wayland_when_available() {
-        let args = chrome_launch_args(9222, Some("wayland-1"), Path::new("/tmp/profile"));
+        let args = chrome_launch_args(9222, ChromeDisplay::Wayland, Path::new("/tmp/profile"));
 
         assert!(args.contains(&OsString::from("--ozone-platform=wayland")));
     }
 
     #[test]
     fn chrome_launch_args_preserve_x11_without_wayland() {
-        let args = chrome_launch_args(9222, None, Path::new("/tmp/profile"));
+        let args = chrome_launch_args(9222, ChromeDisplay::X11, Path::new("/tmp/profile"));
 
-        assert!(
-            !args
-                .iter()
-                .any(|arg| arg.to_string_lossy().starts_with("--ozone-platform="))
-        );
+        assert!(!args.iter().any(|arg| {
+            let arg = arg.to_string_lossy();
+            arg.starts_with("--ozone-platform=") || arg.starts_with("--headless")
+        }));
     }
 
     #[test]
-    fn chrome_launch_args_preserve_x11_for_empty_wayland_display() {
-        let args = chrome_launch_args(9222, Some(""), Path::new("/tmp/profile"));
+    fn chrome_launch_args_run_headless_without_a_display() {
+        let args = chrome_launch_args(9222, ChromeDisplay::Headless, Path::new("/tmp/profile"));
 
-        assert!(
-            !args
-                .iter()
-                .any(|arg| arg.to_string_lossy().starts_with("--ozone-platform="))
-        );
+        assert!(args.contains(&OsString::from("--headless=new")));
+    }
+
+    #[test]
+    fn the_display_follows_wayland_then_x11_then_none() {
+        assert_eq!(chrome_display(true, Some(":0")), ChromeDisplay::Wayland);
+        assert_eq!(chrome_display(false, Some(":0")), ChromeDisplay::X11);
+        assert_eq!(chrome_display(false, Some("")), ChromeDisplay::Headless);
+        assert_eq!(chrome_display(false, None), ChromeDisplay::Headless);
     }
 
     #[test]
