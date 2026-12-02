@@ -79,6 +79,22 @@ browser-cli --browser wpe --port 4444 --session research close
 
 The named session is an independent persistent WebDriver session. A WPE session with multiple window handles requires an explicit `--tab <handle>`; browser-cli rejects a handle that does not belong to that named session. WPE supports navigation, URL/title/text, CSS click/fill/type, key press, selector or millisecond wait, interactive DOM labels, and close. The snapshot is **not** a full accessibility tree. Unsupported commands return an error and do not use CDP. See [the WPE contract](docs/specs/wpe-webdriver.md) and [operation details](docs/wiki/systems/wpe-webdriver.md), including simulated-driver coverage.
 
+## Shared browser daemon
+
+Use `--browser shared` to send supported actions to the shared-browser daemon over the current user's Unix socket. This backend requires an explicit numeric `--tab <id>` and an absolute `XDG_RUNTIME_DIR`; it never discovers a tab or falls back to Chromium. The daemon validates whether the selected tab can be used.
+
+```bash
+browser-cli --browser shared --tab 9 get url
+browser-cli --browser shared --tab 9 open https://example.com
+browser-cli --browser shared --tab 9 get text '#headline'
+browser-cli --browser shared --tab 9 click '#continue'
+browser-cli --browser shared --tab 9 fill 'input[type=email]' reader@example.com
+browser-cli --browser shared --tab 9 press Enter
+browser-cli --browser shared --tab 9 snapshot --interactive --compact
+```
+
+The supported commands are HTTPS or exact `http://localhost` `open` (without URL credentials), `get url/title/text`, `click`, `press`, and `snapshot --interactive --compact`. Snapshot output uses accessible DOM labels, not an accessibility-tree query. Snapshot requests carry an empty argument. Socket requests are limited to 16 KiB and replies to 1 MiB. Other commands return an explicit unsupported-command error. See [the shared-browser contract](docs/specs/shared-browser.md).
+
 ## Secrets Broker integration
 
 `browser-cli` uses published `secrets-broker-client` v0.3.0, pinned to exact git revision `9439cfa62098a6213daa466f69449bc8a99805fc`, for socket framing and protocol transport. It never opens the credential store or accepts credential values as arguments. The broker service listens on `/run/secrets-broker/broker.sock` by default.

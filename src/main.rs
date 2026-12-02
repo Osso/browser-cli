@@ -4,6 +4,7 @@ mod commands;
 #[cfg(test)]
 mod fake_cdp;
 mod runtime;
+mod shared;
 mod snapshot;
 #[cfg(test)]
 mod snapshot_tests;
@@ -21,11 +22,12 @@ enum BrowserKind {
     #[default]
     Chromium,
     Wpe,
+    Shared,
 }
 
 #[derive(Parser)]
 #[command(name = "browser-cli")]
-#[command(about = "Browser automation via Chromium CDP or WPE WebDriver")]
+#[command(about = "Browser automation via Chromium CDP, WPE WebDriver, or a shared browser daemon")]
 struct Cli {
     /// Browser automation backend
     #[arg(long, value_enum, default_value_t = BrowserKind::Chromium)]
@@ -313,6 +315,18 @@ async fn main() -> Result<()> {
             .or_else(|| std::env::var("BROWSER_CLI_SESSION").ok());
         let port = cli.port.context("--port is required for --browser wpe")?;
         return wpe::run(cli.command, port, session, cli.tab, cli.json).await;
+    }
+    if matches!(cli.browser, BrowserKind::Shared) {
+        if cli.session.is_some() {
+            bail!("--browser shared does not support --session; pass --tab <id>");
+        }
+        let tab = cli
+            .tab
+            .context("--tab <id> is required for --browser shared")?;
+        let tab = tab
+            .parse::<u64>()
+            .context("--tab must be a numeric shared-browser tab ID")?;
+        return shared::run(cli.command, tab).await;
     }
     let browser = cdp::BrowserConfig {
         port: cli.port.unwrap_or(DEFAULT_CDP_PORT),
