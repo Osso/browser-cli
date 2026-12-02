@@ -318,7 +318,7 @@ pub async fn run(
     let session = require_session(session)?;
     let _lock = SessionLock::acquire(&session)?;
     let is_open = matches!(command, Command::Open { .. });
-    let mut driver = connect(port, &session, tab.as_deref(), is_open).await?;
+    let driver = connect(port, &session, tab.as_deref(), is_open).await?;
     match command {
         Command::Open { url } => {
             driver.navigate(&url).await?;
