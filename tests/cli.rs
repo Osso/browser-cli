@@ -105,12 +105,18 @@ fn shared_list_returns_existing_cli_json_fields_without_a_selector() {
         assert_eq!(request["argument"], "");
         let mut stream = reader.into_inner();
         stream.write_all(b"{\"ok\":true,\"result\":[{\"id\":9,\"title\":\"Example\",\"url\":\"https://example.com\",\"loaded\":true,\"instance\":\"daemon-1\"}]}\n").unwrap();
+        let (stream, _) = listener.accept().unwrap();
+        let mut reader = std::io::BufReader::new(stream);
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request["command"], "list");
+        reader.into_inner().write_all(b"{\"ok\":true,\"result\":[{\"id\":9,\"title\":\"Example\",\"url\":\"https://example.com\",\"loaded\":true,\"instance\":\"daemon-1\"}]}\n").unwrap();
     });
     let output = browser_cli(
         &["--browser", "shared", "--json", "tabs", "list"],
         &[("XDG_RUNTIME_DIR", runtime.to_str().unwrap())],
     );
-    server.join().unwrap();
     assert!(
         output.status.success(),
         "{}",
@@ -120,6 +126,16 @@ fn shared_list_returns_existing_cli_json_fields_without_a_selector() {
     assert_eq!(
         rows,
         serde_json::json!([{"id":"9","title":"Example","url":"https://example.com","selected":false}])
+    );
+    let human = browser_cli(
+        &["--browser", "shared", "tabs", "list"],
+        &[("XDG_RUNTIME_DIR", runtime.to_str().unwrap())],
+    );
+    server.join().unwrap();
+    assert!(human.status.success());
+    assert_eq!(
+        String::from_utf8(human.stdout).unwrap().trim_end(),
+        " 0: [9] Example - https://example.com"
     );
     std::fs::remove_dir_all(runtime).unwrap();
 }
