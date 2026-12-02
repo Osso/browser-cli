@@ -391,7 +391,8 @@ pub async fn run(
         | Command::Eval { .. }
         | Command::Tabs { .. }
         | Command::BrokerUnlock { .. }
-        | Command::BrokerFill { .. } => {
+        | Command::BrokerFill { .. }
+        | Command::Runtime { .. } => {
             bail!("This command is not supported for --browser wpe; no CDP fallback is available")
         }
     }
