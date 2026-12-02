@@ -1,0 +1,33 @@
+# Enpass login fill
+
+`enpass-fill` is an explicit account-specific request through the shared-browser daemon, separate from Secrets Broker and page fill. The CLI sends account selection metadata only; the browser owns native approval, credential delivery, origin/document binding, and DOM fill confirmation.
+
+## What it must do
+
+- [x] Accept `enpass-fill --origin <origin> --username <account>` only with `--browser shared` and a selected `--tab` or bound `--session`. Other backends reject it before a browser connection.
+- [x] Require an exact serialized HTTPS origin or HTTP origin with hostname `localhost`. Reject paths, trailing slashes, userinfo, queries, fragments, noncanonical origins, and empty usernames before connecting.
+- [x] Send `enpass_fill` with a JSON string containing exactly `origin` and `username` in `argument`, with the selected tab ID and the daemon instance for session bindings.
+- [ ] Allow a 70-second socket deadline only for the interactive action; ordinary commands retain their five-second deadline. The fixture confirms that Enpass succeeds after six seconds, but does not wait out the full deadline.
+- [x] Print fixed success only for `{"ok":true,"result":"filled"}`; report `denied` and `unavailable` using fixed failure messages. Other replies fail without relaying daemon data or input values.
+- [ ] The browser confirms actual DOM fill before reporting `filled`; no password reaches the CLI and no form submission is requested.
+
+## How it works
+
+- [Shared-browser daemon usage](../../README.md#shared-browser-daemon)
+
+## Implementation inventory
+
+- `src/main.rs` — action arguments and backend restriction.
+- `src/shared.rs` — origin validation, request construction, deadline and sanitized response handling.
+
+## Tests asserting this spec
+
+- `tests/cli.rs` — CLI subprocesses with a private simulated Unix socket; no actual browser or Enpass credentials.
+
+## Known gaps (current cycle)
+
+- [ ] Actual native Enpass approval and DOM fill are browser-side integration behavior; the CLI fixtures only simulate the daemon's confirmation.
+
+## Out of scope
+
+- Changes to Secrets Broker, ordinary page fill, Chromium or WPE credential integration, native browser transport, and form submission.

@@ -87,6 +87,15 @@ enum Command {
         #[command(flatten)]
         broker: BrokerArgs,
     },
+    /// Request approved Enpass login fill in a selected shared-browser tab
+    EnpassFill {
+        /// Exact serialized HTTPS origin (HTTP localhost is also supported)
+        #[arg(long, allow_hyphen_values = true)]
+        origin: String,
+        /// Exact saved account username
+        #[arg(long, allow_hyphen_values = true)]
+        username: String,
+    },
     /// Navigate to a URL
     #[command(visible_alias = "goto", visible_alias = "navigate")]
     Open { url: String },
@@ -309,6 +318,11 @@ fn selected_tab(
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    if matches!(cli.command, Command::EnpassFill { .. })
+        && !matches!(cli.browser, BrowserKind::Shared)
+    {
+        bail!("enpass-fill requires --browser shared");
+    }
     if matches!(cli.browser, BrowserKind::Wpe) {
         let session = cli
             .session
@@ -398,6 +412,7 @@ async fn run_basic_page_command(
         Command::Eval { script } => commands::cmd_eval(browser, &script, json).await,
         Command::Get { what } => commands::cmd_get(browser, &what, json).await,
         Command::Wait { target, url, load } => commands::cmd_wait(browser, target, url, load).await,
+        Command::EnpassFill { .. } => bail!("enpass-fill requires --browser shared"),
         Command::BrokerUnlock { .. } | Command::BrokerFill { .. } => {
             bail!("Broker commands must use the Chromium command dispatcher")
         }

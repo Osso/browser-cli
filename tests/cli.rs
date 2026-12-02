@@ -365,6 +365,259 @@ fn shared_fill_and_type_send_json_pairs_without_echoing_text() {
     std::fs::remove_dir_all(runtime).unwrap();
 }
 
+fn enpass_runtime(name: &str) -> (std::path::PathBuf, UnixListener) {
+    let runtime =
+        std::env::temp_dir().join(format!("browser-cli-enpass-{name}-{}", std::process::id()));
+    let socket_dir = runtime.join("browser");
+    std::fs::create_dir_all(&socket_dir).unwrap();
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let listener = UnixListener::bind(socket_dir.join("shared-tab.sock")).unwrap();
+    (runtime, listener)
+}
+
+fn enpass_call(
+    options: &[&str],
+    origin: &str,
+    username: &str,
+    env: &[(&str, &str)],
+) -> std::process::Output {
+    let mut args = options.to_vec();
+    args.extend(["enpass-fill", "--origin", origin, "--username", username]);
+    browser_cli(&args, env)
+}
+
+#[test]
+fn enpass_fill_rejects_missing_targets_invalid_origins_and_other_backends() {
+    let (runtime, listener) = enpass_runtime("reject");
+    let env = [
+        ("XDG_RUNTIME_DIR", runtime.to_str().unwrap()),
+        ("XDG_STATE_HOME", runtime.to_str().unwrap()),
+    ];
+    let account = "account-no-echo@example.test";
+    let missing = enpass_call(
+        &["--browser", "shared"],
+        "https://example.test",
+        account,
+        &env,
+    );
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("Pass --tab <id> or --session"));
+    let unbound = enpass_call(
+        &["--browser", "shared", "--session", "unbound"],
+        "https://example.test",
+        account,
+        &env,
+    );
+    assert!(!unbound.status.success());
+    assert!(String::from_utf8_lossy(&unbound.stderr).contains("Shared session has no tab"));
+    let empty_account = enpass_call(
+        &["--browser", "shared", "--tab", "9"],
+        "https://example.test",
+        "",
+        &env,
+    );
+    assert!(!empty_account.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&empty_account.stderr).trim(),
+        "Error: Enpass username must not be empty"
+    );
+    for backend in ["chromium", "wpe"] {
+        let output = enpass_call(
+            &["--browser", backend, "--tab", "9"],
+            "https://example.test",
+            account,
+            &env,
+        );
+        assert!(!output.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr).trim(),
+            "Error: enpass-fill requires --browser shared"
+        );
+    }
+    for origin in [
+        "not-an-origin",
+        "https://example.test/",
+        "https://example.test/path",
+        "https://identity:secret@example.test",
+        "https://example.test?query=secret",
+        "https://example.test#secret",
+        "https://EXAMPLE.test",
+        "https://example.test:443",
+        "http://example.test",
+        "http://localhost.evil.test",
+        "file://localhost",
+    ] {
+        let output = enpass_call(
+            &["--browser", "shared", "--tab", "9"],
+            origin,
+            account,
+            &env,
+        );
+        assert!(!output.status.success(), "accepted {origin}");
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("Enpass origin"));
+        assert!(!stderr.contains(origin));
+        assert!(!stderr.contains(account));
+    }
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    std::fs::remove_dir_all(runtime).unwrap();
+}
+
+fn assert_enpass_request(
+    reader: &mut impl BufRead,
+    origin: &str,
+    account: &str,
+    instance: Option<&str>,
+) {
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+    let argument = serde_json::json!({"origin": origin, "username": account}).to_string();
+    let mut expected =
+        serde_json::json!({"tab": 9, "command": "enpass_fill", "argument": argument});
+    if let Some(instance) = instance {
+        expected["instance"] = instance.into();
+    }
+    assert_eq!(request, expected);
+}
+
+#[test]
+fn enpass_fill_sends_exact_request_and_redacts_all_results() {
+    let (runtime, listener) = enpass_runtime("response");
+    let env = [("XDG_RUNTIME_DIR", runtime.to_str().unwrap())];
+    let origin = "https://example.test:8443";
+    let account = "test\"account@example.test";
+    let cases = [
+        (
+            r#"{"ok":true,"result":"filled"}"#,
+            true,
+            "✓ Enpass fill completed",
+        ),
+        (
+            r#"{"ok":false,"error":"denied","result":"do-not-print"}"#,
+            false,
+            "Error: Enpass fill denied",
+        ),
+        (
+            r#"{"ok":false,"error":"unavailable","result":"do-not-print"}"#,
+            false,
+            "Error: Enpass fill unavailable",
+        ),
+        (
+            r#"{"ok":false,"error":"do-not-print"}"#,
+            false,
+            "Error: Shared browser command failed",
+        ),
+        (
+            r#"{"ok":true,"result":"do-not-print"}"#,
+            false,
+            "Error: Enpass fill was not confirmed",
+        ),
+        (
+            r#"{"ok":"do-not-print","result":"filled"}"#,
+            false,
+            "Error: Shared browser returned invalid JSON",
+        ),
+    ];
+    let server = std::thread::spawn(move || {
+        for (response, _, _) in cases {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = std::io::BufReader::new(stream);
+            assert_enpass_request(&mut reader, origin, account, None);
+            writeln!(reader.into_inner(), "{response}").unwrap();
+        }
+    });
+    for (_, success, message) in cases {
+        let output = enpass_call(
+            &["--browser", "shared", "--tab", "9"],
+            origin,
+            account,
+            &env,
+        );
+        assert_eq!(output.status.success(), success);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        if success {
+            assert_eq!(stdout.trim(), message);
+            assert!(stderr.is_empty());
+        } else {
+            assert!(stdout.is_empty());
+            assert_eq!(stderr.trim(), message);
+        }
+    }
+    server.join().unwrap();
+    std::fs::remove_dir_all(runtime).unwrap();
+}
+
+#[test]
+fn enpass_fill_uses_shared_session_binding_and_interactive_deadline() {
+    let (runtime, listener) = enpass_runtime("session");
+    let state = runtime.join("state");
+    let env = [
+        ("XDG_RUNTIME_DIR", runtime.to_str().unwrap()),
+        ("XDG_STATE_HOME", state.to_str().unwrap()),
+    ];
+    let origin = "http://localhost:8080";
+    let account = "fixture-account";
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut reader = std::io::BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request["command"], "list");
+        let tabs =
+            serde_json::json!([{"id":9,"title":"Fixture","url":origin,"instance":"daemon-1"}]);
+        let response = serde_json::json!({"ok": true, "result": tabs.to_string()});
+        writeln!(reader.into_inner(), "{response}").unwrap();
+        let (stream, _) = listener.accept().unwrap();
+        let mut reader = std::io::BufReader::new(stream);
+        assert_enpass_request(&mut reader, origin, account, Some("daemon-1"));
+        // A human confirmation can take longer than the five-second regular deadline.
+        std::thread::sleep(std::time::Duration::from_secs(6));
+        writeln!(reader.into_inner(), "{{\"ok\":true,\"result\":\"filled\"}}").unwrap();
+    });
+    let switched = browser_cli(
+        &[
+            "--browser",
+            "shared",
+            "--session",
+            "agent",
+            "tabs",
+            "switch",
+            "0",
+        ],
+        &env,
+    );
+    assert!(
+        switched.status.success(),
+        "{}",
+        String::from_utf8_lossy(&switched.stderr)
+    );
+    let output = enpass_call(
+        &["--browser", "shared", "--session", "agent", "--json"],
+        origin,
+        account,
+        &env,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "✓ Enpass fill completed"
+    );
+    server.join().unwrap();
+    std::fs::remove_dir_all(runtime).unwrap();
+}
+
 #[test]
 fn page_commands_without_a_tab_or_session_fail_instead_of_using_the_active_tab() {
     // Port 1 has no browser: the command must fail on selection before touching Chrome.

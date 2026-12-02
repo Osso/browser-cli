@@ -103,6 +103,15 @@ browser-cli --browser shared --tab 9 snapshot --interactive --compact
 
 **Compatibility status:** The normal browser and installed CLI have been tested together for tab discovery, direct ID access, session switching, reading URL/title/text, and filling and clicking on a background page. `snapshot --interactive --compact` currently returns DOM control labels and selectors, not the standard accessibility snapshot. Tab creation/closure, capture, runtime inspection, file attachments, and Secrets Broker integration are not verified on this target. These are gaps relative to [the existing browser-cli commands](src/commands.rs), not a different command contract.
 
+### Enpass login fill
+
+```bash
+browser-cli --browser shared --tab 9 enpass-fill --origin https://example.com --username account@example.com
+browser-cli --browser shared --session research enpass-fill --origin https://example.com --username account@example.com
+```
+
+This explicit action requests native Enpass approval and login fill for the selected tab, exact serialized origin, and exact account username. Pass an HTTPS origin without a trailing slash, path, credentials, query, or fragment; HTTP is allowed only for `localhost` (including a port). The interactive request has a 70-second deadline. The CLI receives no password and prints only fixed confirmation or a sanitized failure. The browser performs document binding and confirms actual DOM filling. This command does not submit forms, replace Secrets Broker commands, or use ordinary page fill. Chromium and WPE reject it before any browser connection. See [the Enpass fill contract](docs/specs/enpass-fill.md).
+
 ## Secrets Broker integration
 
 `browser-cli` uses published `secrets-broker-client` v0.3.0, pinned to exact git revision `9439cfa62098a6213daa466f69449bc8a99805fc`, for socket framing and protocol transport. It never opens the credential store or accepts credential values as arguments. The broker service listens on `/run/secrets-broker/broker.sock` by default.

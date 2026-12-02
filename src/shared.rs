@@ -11,6 +11,7 @@ const SOCKET_RELATIVE_PATH: &str = "browser/shared-tab.sock";
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
+const ENPASS_FILL_TIMEOUT: Duration = Duration::from_secs(70);
 
 #[derive(Serialize)]
 struct Request<'a> {
@@ -25,6 +26,7 @@ struct Request<'a> {
 struct Response {
     ok: bool,
     result: Option<serde_json::Value>,
+    error: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -51,8 +53,13 @@ async fn send(
     instance: Option<&str>,
 ) -> Result<serde_json::Value> {
     let socket = socket_path(std::env::var_os("XDG_RUNTIME_DIR"))?;
+    let deadline = if command == "enpass_fill" {
+        ENPASS_FILL_TIMEOUT
+    } else {
+        IO_TIMEOUT
+    };
     timeout(
-        IO_TIMEOUT,
+        deadline,
         send_to_socket(&socket, tab, command, argument, instance),
     )
     .await
@@ -93,7 +100,12 @@ async fn run_page_command(
     let (tab_id, instance) = resolve_tab(tab, session).await?;
     let (name, argument) = command_request(command)?;
     let result = send(tab_id, name, &argument, instance.as_deref()).await?;
-    if matches!(name, "fill" | "type") {
+    if name == "enpass_fill" {
+        if result.as_str() != Some("filled") {
+            bail!("Enpass fill was not confirmed");
+        }
+        println!("✓ Enpass fill completed");
+    } else if matches!(name, "fill" | "type") {
         println!("✓ {name}");
     } else {
         let text = result
@@ -203,6 +215,9 @@ fn session_store() -> Result<crate::tab_target::SessionStore> {
 
 fn command_request(command: Command) -> Result<(&'static str, String)> {
     let request = match command {
+        Command::EnpassFill { origin, username } => {
+            ("enpass_fill", enpass_argument(&origin, &username)?)
+        }
         Command::Open { url } => ("open", normalize_open_url(&url)),
         Command::Click { selector } => ("click", selector),
         Command::Fill { selector, text } => {
@@ -225,6 +240,19 @@ fn command_request(command: Command) -> Result<(&'static str, String)> {
         _ => bail!("Command is not supported by --browser shared"),
     };
     Ok(request)
+}
+
+fn enpass_argument(origin: &str, username: &str) -> Result<String> {
+    let url = reqwest::Url::parse(origin).map_err(|_| anyhow::anyhow!("Invalid Enpass origin"))?;
+    let secure = url.scheme() == "https";
+    let local = url.scheme() == "http" && url.host_str() == Some("localhost");
+    if !(secure || local) || url.origin().ascii_serialization() != origin {
+        bail!("Enpass origin must be an exact serialized HTTPS origin or HTTP localhost origin");
+    }
+    if username.is_empty() {
+        bail!("Enpass username must not be empty");
+    }
+    Ok(serde_json::json!({"origin": origin, "username": username}).to_string())
 }
 
 fn get_request(what: GetCommand) -> Result<(&'static str, String)> {
@@ -279,12 +307,19 @@ async fn send_to_socket(
         .await
         .context("Failed to close shared browser request")?;
     let response = read_bounded_line(&mut stream).await?;
-    let response: Response =
-        serde_json::from_slice(&response).context("Shared browser returned invalid JSON")?;
+    let response: Response = serde_json::from_slice(&response)
+        .map_err(|_| anyhow::anyhow!("Shared browser returned invalid JSON"))?;
     if response.ok {
         return response
             .result
             .context("Shared browser response has no result");
+    }
+    if command == "enpass_fill" {
+        match response.error.as_ref().and_then(serde_json::Value::as_str) {
+            Some("denied") => bail!("Enpass fill denied"),
+            Some("unavailable") => bail!("Enpass fill unavailable"),
+            _ => (),
+        }
     }
     bail!("Shared browser command failed")
 }
