@@ -232,36 +232,8 @@ async fn connect(port: u16, session: &str, tab: Option<&str>, create: bool) -> R
     let binary = wpe_binary()?;
     let base = format!("http://127.0.0.1:{port}");
     let store = session_store_path(session)?;
-    let session_id = match std::fs::read_to_string(&store) {
-        Ok(record) => {
-            let record: WpeSessionRecord =
-                serde_json::from_str(&record).context("WPE named session record is invalid")?;
-            if record.port != port {
-                bail!(
-                    "WPE named session '{session}' belongs to driver port {}; refusing to use it on port {port}",
-                    record.port
-                );
-            }
-            record.session_id
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound && create => {
-            let id = create_session(&base, &binary).await?;
-            if let Some(parent) = store.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            let record = WpeSessionRecord {
-                port,
-                session_id: id.clone(),
-            };
-            std::fs::write(&store, serde_json::to_vec(&record)?)
-                .context("Failed to save WPE named session")?;
-            id
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            bail!("WPE session '{session}' does not exist; run 'open <url>' first")
-        }
-        Err(error) => return Err(error).context("Failed to read WPE named session"),
-    };
+    let session_id =
+        load_or_create_session_id(&store, port, session, &base, &binary, create).await?;
     let client = reqwest::Client::new();
     let driver = Driver {
         client,
@@ -270,6 +242,54 @@ async fn connect(port: u16, session: &str, tab: Option<&str>, create: bool) -> R
     };
     driver.selected_window(tab).await?;
     Ok(driver)
+}
+
+async fn load_or_create_session_id(
+    store: &Path,
+    port: u16,
+    session: &str,
+    base: &str,
+    binary: &Path,
+    create: bool,
+) -> Result<String> {
+    match std::fs::read_to_string(store) {
+        Ok(record) => validate_session_record(&record, port, session),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && create => {
+            create_and_store_session(store, port, base, binary).await
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            bail!("WPE session '{session}' does not exist; run 'open <url>' first")
+        }
+        Err(error) => Err(error).context("Failed to read WPE named session"),
+    }
+}
+
+fn validate_session_record(data: &str, port: u16, session: &str) -> Result<String> {
+    let record: WpeSessionRecord =
+        serde_json::from_str(data).context("WPE named session record is invalid")?;
+    if record.port != port {
+        bail!("WPE named session '{session}' belongs to driver port {}; refusing to use it on port {port}", record.port);
+    }
+    Ok(record.session_id)
+}
+
+async fn create_and_store_session(
+    store: &Path,
+    port: u16,
+    base: &str,
+    binary: &Path,
+) -> Result<String> {
+    let session_id = create_session(base, binary).await?;
+    if let Some(parent) = store.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let record = WpeSessionRecord {
+        port,
+        session_id: session_id.clone(),
+    };
+    std::fs::write(store, serde_json::to_vec(&record)?)
+        .context("Failed to save WPE named session")?;
+    Ok(session_id)
 }
 
 fn validate_command(command: &Command) -> Result<()> {
@@ -288,7 +308,7 @@ fn validate_command(command: &Command) -> Result<()> {
         } => Ok(()),
         Command::Snapshot {
             interactive: true,
-            compact: false,
+            compact: _,
             react: false,
             depth: None,
             filter: None,
@@ -656,6 +676,54 @@ mod tests {
         let research = session_store_path_in(root, "research");
         let testing = session_store_path_in(root, "testing");
         assert_ne!(research, testing);
+    }
+
+    #[test]
+    fn named_session_refuses_a_different_driver_port() {
+        let record = r#"{"port":4444,"session_id":"wpe-1"}"#;
+        assert_eq!(validate_session_record(record, 4444, "research").unwrap(), "wpe-1");
+        let error = validate_session_record(record, 4445, "research").unwrap_err();
+        assert!(error.to_string().contains("refusing to use it on port 4445"));
+    }
+
+    #[tokio::test]
+    async fn navigation_and_element_actions_use_w3c_endpoints() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let replies = vec![
+            ("/url", json!({"value":null})),
+            ("/element", json!({"value":{"element-6066-11e4-a52e-4f735466cecf":"e1"}})),
+            ("/element/e1/clear", json!({"value":null})),
+            ("/element/e1/value", json!({"value":null})),
+            ("/element", json!({"value":{"element-6066-11e4-a52e-4f735466cecf":"e1"}})),
+            ("/element/e1/value", json!({"value":null})),
+            ("/element", json!({"value":{"element-6066-11e4-a52e-4f735466cecf":"e1"}})),
+            ("/element/e1/click", json!({"value":null})),
+            ("/element/active", json!({"value":{"element-6066-11e4-a52e-4f735466cecf":"e1"}})),
+            ("/element/e1/value", json!({"value":null})),
+        ];
+        let server = tokio::spawn(response(listener, replies));
+        let driver = Driver {
+            client: reqwest::Client::new(),
+            base: format!("http://{addr}"),
+            session_id: "session-a".into(),
+        };
+
+        driver.navigate("https://example.test").await.unwrap();
+        send_text(&driver, "#email", "reader@example.test", true)
+            .await
+            .unwrap();
+        send_text(&driver, "#email", "!", false).await.unwrap();
+        click_element(&driver, "button[type=submit]").await.unwrap();
+        press_key(&driver, "Enter").await.unwrap();
+
+        let requests = server.await.unwrap();
+        assert_eq!(requests[0].1, json!({"url":"https://example.test"}));
+        assert_eq!(requests[1].1, json!({"using":"css selector","value":"#email"}));
+        assert_eq!(requests[3].1["text"], "reader@example.test");
+        assert_eq!(requests[5].1["text"], "!");
+        assert_eq!(requests[7].0.rsplit('/').next(), Some("click"));
+        assert_eq!(requests[9].1["text"], "\u{e007}");
     }
 
     #[test]
