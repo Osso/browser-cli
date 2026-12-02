@@ -81,10 +81,14 @@ The named session is an independent persistent WebDriver session. A WPE session 
 
 ## Shared browser daemon
 
-Use `--browser shared` to send supported actions to the shared-browser daemon over the current user's Unix socket. This backend requires an explicit numeric `--tab <id>` and an absolute `XDG_RUNTIME_DIR`; it never discovers a tab or falls back to Chromium. The daemon validates whether the selected tab can be used.
+Use `--browser shared` to list and select tabs or send supported actions to the shared-browser daemon over the current user's Unix socket. `tabs list` needs no selector. Page commands need a numeric `--tab <id>` or a session binding created with `tabs switch`; session bindings are separate from Chromium's and include a daemon process instance to prevent stale bindings after restart. The backend requires an absolute `XDG_RUNTIME_DIR` and never falls back to Chromium or creates tabs.
 
 ```bash
+browser-cli --browser shared tabs list
+browser-cli --browser shared --json tabs list
 browser-cli --browser shared --tab 9 get url
+browser-cli --browser shared --session research tabs switch 0
+browser-cli --browser shared --session research get url
 browser-cli --browser shared --tab 9 open https://example.com
 browser-cli --browser shared --tab 9 get text '#headline'
 browser-cli --browser shared --tab 9 click '#continue'
@@ -93,7 +97,7 @@ browser-cli --browser shared --tab 9 press Enter
 browser-cli --browser shared --tab 9 snapshot --interactive --compact
 ```
 
-The supported commands are HTTPS or exact `http://localhost` `open` (without URL credentials), `get url/title/text`, `click`, `press`, and `snapshot --interactive --compact`. Snapshot output uses accessible DOM labels, not an accessibility-tree query. Snapshot requests carry an empty argument. Socket requests are limited to 16 KiB and replies to 1 MiB. Other commands return an explicit unsupported-command error. See [the shared-browser contract](docs/specs/shared-browser.md).
+The supported commands are HTTPS or exact `http://localhost` `open` (without URL credentials), `get url/title/text`, `click`, `fill`, `type`, `press`, and `snapshot --interactive --compact`. Fill and type send `[selector,text]` as a JSON string and do not echo either value. Snapshot output uses accessible DOM labels, not an accessibility-tree query. Snapshot requests carry an empty argument. Socket requests are limited to 16 KiB and replies to 1 MiB. Other commands return an explicit unsupported-command error. See [the shared-browser contract](docs/specs/shared-browser.md).
 
 ## Secrets Broker integration
 

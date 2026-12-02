@@ -70,28 +70,128 @@ fn wpe_unsupported_commands_do_not_fall_back_to_cdp() {
 }
 
 #[test]
-fn shared_browser_requires_an_explicit_tab_and_rejects_sessions() {
-    let missing_tab = browser_cli(
-        &["--browser", "shared", "get", "url"],
-        &[("XDG_RUNTIME_DIR", "/tmp")],
-    );
-    assert!(!missing_tab.status.success());
-    assert!(
-        String::from_utf8(missing_tab.stderr)
-            .unwrap()
-            .contains("--tab <id> is required")
-    );
+fn shared_browser_requires_a_selected_target_for_page_commands() {
+    for args in [
+        vec!["--browser", "shared", "get", "url"],
+        vec!["--browser", "shared", "--session", "agent", "get", "url"],
+    ] {
+        let output = browser_cli(&args, &[("XDG_RUNTIME_DIR", "/tmp"), ("HOME", "/tmp")]);
+        assert!(!output.status.success());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains("Shared session has no tab")
+                || stderr.contains("Pass --tab <id> or --session"),
+            "{stderr}"
+        );
+    }
+}
 
-    let session_only = browser_cli(
-        &["--browser", "shared", "--session", "agent", "get", "url"],
-        &[("XDG_RUNTIME_DIR", "/tmp")],
+#[test]
+fn shared_list_returns_existing_cli_json_fields_without_a_selector() {
+    let runtime =
+        std::env::temp_dir().join(format!("browser-cli-shared-list-{}", std::process::id()));
+    let socket_dir = runtime.join("browser");
+    std::fs::create_dir_all(&socket_dir).unwrap();
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let listener = UnixListener::bind(socket_dir.join("shared-tab.sock")).unwrap();
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut reader = std::io::BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request["tab"], 0);
+        assert_eq!(request["command"], "list");
+        assert_eq!(request["argument"], "");
+        let mut stream = reader.into_inner();
+        stream.write_all(b"{\"ok\":true,\"result\":[{\"id\":9,\"title\":\"Example\",\"url\":\"https://example.com\",\"loaded\":true,\"instance\":\"daemon-1\"}]}\n").unwrap();
+    });
+    let output = browser_cli(
+        &["--browser", "shared", "--json", "tabs", "list"],
+        &[("XDG_RUNTIME_DIR", runtime.to_str().unwrap())],
     );
-    assert!(!session_only.status.success());
+    server.join().unwrap();
     assert!(
-        String::from_utf8(session_only.stderr)
-            .unwrap()
-            .contains("does not support --session")
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
     );
+    let rows: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        rows,
+        serde_json::json!([{"id":"9","title":"Example","url":"https://example.com","selected":false}])
+    );
+    std::fs::remove_dir_all(runtime).unwrap();
+}
+
+#[test]
+fn shared_session_switch_binds_tab_instance_for_later_page_commands() {
+    let runtime =
+        std::env::temp_dir().join(format!("browser-cli-shared-session-{}", std::process::id()));
+    let socket_dir = runtime.join("browser");
+    let state = runtime.join("state");
+    std::fs::create_dir_all(&socket_dir).unwrap();
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let listener = UnixListener::bind(socket_dir.join("shared-tab.sock")).unwrap();
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut reader = std::io::BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request["tab"], 0);
+        assert_eq!(request["command"], "list");
+        let mut stream = reader.into_inner();
+        stream.write_all(b"{\"ok\":true,\"result\":[{\"id\":7,\"title\":\"A\",\"url\":\"https://a.example\",\"loaded\":true,\"instance\":\"daemon-1\"},{\"id\":9,\"title\":\"B\",\"url\":\"https://b.example\",\"loaded\":true,\"instance\":\"daemon-1\"}]}\n").unwrap();
+        let (stream, _) = listener.accept().unwrap();
+        let mut reader = std::io::BufReader::new(stream);
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request["tab"], 9);
+        assert_eq!(request["command"], "url");
+        assert_eq!(request["instance"], "daemon-1");
+        reader
+            .into_inner()
+            .write_all(b"{\"ok\":true,\"result\":\"https://b.example\"}\n")
+            .unwrap();
+    });
+    let env = [
+        ("XDG_RUNTIME_DIR", runtime.to_str().unwrap()),
+        ("XDG_STATE_HOME", state.to_str().unwrap()),
+    ];
+    let switched = browser_cli(
+        &[
+            "--browser",
+            "shared",
+            "--session",
+            "agent",
+            "tabs",
+            "switch",
+            "1",
+        ],
+        &env,
+    );
+    assert!(
+        switched.status.success(),
+        "{}",
+        String::from_utf8_lossy(&switched.stderr)
+    );
+    let page = browser_cli(
+        &["--browser", "shared", "--session", "agent", "get", "url"],
+        &env,
+    );
+    assert!(
+        page.status.success(),
+        "{}",
+        String::from_utf8_lossy(&page.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(page.stdout).unwrap().trim(),
+        "https://b.example"
+    );
+    server.join().unwrap();
+    std::fs::remove_dir_all(runtime).unwrap();
 }
 
 #[test]
@@ -109,73 +209,52 @@ fn shared_browser_rejects_unsupported_commands_without_fallback() {
 }
 
 #[test]
-fn shared_email_fill_uses_explicit_tab_and_never_echoes_identifier_or_daemon_errors() {
+fn shared_fill_and_type_send_json_pairs_without_echoing_text() {
     let runtime =
-        std::env::temp_dir().join(format!("browser-cli-shared-cli-{}", std::process::id()));
+        std::env::temp_dir().join(format!("browser-cli-shared-input-{}", std::process::id()));
     let socket_dir = runtime.join("browser");
     std::fs::create_dir_all(&socket_dir).unwrap();
     std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).unwrap();
     let listener = UnixListener::bind(socket_dir.join("shared-tab.sock")).unwrap();
     let server = std::thread::spawn(move || {
-        let (stream, _) = listener.accept().unwrap();
-        let mut reader = std::io::BufReader::new(stream);
-        let mut line = String::new();
-        reader.read_line(&mut line).unwrap();
-        let request: serde_json::Value = serde_json::from_str(&line).unwrap();
-        let mut stream = reader.into_inner();
-        stream
-            .write_all(b"{\"ok\":true,\"result\":\"reader@example.com secret detail\"}\n")
-            .unwrap();
-        request
+        for expected in [
+            ("fill", "input[type=password]", "secret-value"),
+            ("type", "#search", "private-query"),
+        ] {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = std::io::BufReader::new(stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(request["command"], expected.0);
+            let pair: Vec<String> =
+                serde_json::from_str(request["argument"].as_str().unwrap()).unwrap();
+            assert_eq!(pair, [expected.1, expected.2]);
+            reader
+                .into_inner()
+                .write_all(b"{\"ok\":true,\"result\":\"must-not-echo\"}\n")
+                .unwrap();
+        }
     });
-
-    let output = browser_cli(
-        &[
-            "--browser",
-            "shared",
-            "--tab",
-            "9",
-            "fill",
-            "input[type=email]",
-            "reader@example.com",
-        ],
-        &[
-            ("XDG_RUNTIME_DIR", runtime.to_str().unwrap()),
-            ("BROWSER_CLI_SESSION", "injected"),
-        ],
-    );
-    let request = server.join().unwrap();
-    assert_eq!(request["tab"], 9);
-    assert_eq!(request["command"], "email");
-    assert_eq!(request["argument"], "reader@example.com");
-    assert!(output.status.success());
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(stdout.trim(), "Email identifier entered");
-    assert!(!stdout.contains("reader@example.com"));
-    assert!(output.stderr.is_empty());
+    for (verb, selector, text) in [
+        ("fill", "input[type=password]", "secret-value"),
+        ("type", "#search", "private-query"),
+    ] {
+        let output = browser_cli(
+            &["--browser", "shared", "--tab", "9", verb, selector, text],
+            &[("XDG_RUNTIME_DIR", runtime.to_str().unwrap())],
+        );
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(!stdout.contains(text));
+        assert!(!stdout.contains("must-not-echo"));
+    }
+    server.join().unwrap();
     std::fs::remove_dir_all(runtime).unwrap();
-}
-
-#[test]
-fn shared_browser_rejects_password_fill_before_connecting() {
-    let output = browser_cli(
-        &[
-            "--browser",
-            "shared",
-            "--tab",
-            "9",
-            "fill",
-            "input[type=password]",
-            "secret",
-        ],
-        &[("XDG_RUNTIME_DIR", "/tmp")],
-    );
-    assert!(!output.status.success());
-    assert!(
-        String::from_utf8(output.stderr)
-            .unwrap()
-            .contains("Only fill 'input[type=email]'")
-    );
 }
 
 #[test]

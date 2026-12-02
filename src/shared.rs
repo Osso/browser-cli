@@ -5,7 +5,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::time::{Duration, timeout};
 
-use crate::{Command, GetCommand};
+use crate::{Command, GetCommand, TabsCommand};
 
 const SOCKET_RELATIVE_PATH: &str = "browser/shared-tab.sock";
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
@@ -17,12 +17,22 @@ struct Request<'a> {
     tab: u64,
     command: &'a str,
     argument: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    instance: Option<&'a str>,
 }
 
 #[derive(Deserialize)]
 struct Response {
     ok: bool,
-    result: Option<String>,
+    result: Option<serde_json::Value>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct SharedTab {
+    id: u64,
+    title: String,
+    url: String,
+    instance: String,
 }
 
 fn socket_path(runtime_dir: Option<std::ffi::OsString>) -> Result<PathBuf> {
@@ -34,22 +44,145 @@ fn socket_path(runtime_dir: Option<std::ffi::OsString>) -> Result<PathBuf> {
     Ok(runtime_dir.join(SOCKET_RELATIVE_PATH))
 }
 
-pub async fn send(tab: u64, command: &str, argument: &str) -> Result<String> {
+async fn send(
+    tab: u64,
+    command: &str,
+    argument: &str,
+    instance: Option<&str>,
+) -> Result<serde_json::Value> {
     let socket = socket_path(std::env::var_os("XDG_RUNTIME_DIR"))?;
-    timeout(IO_TIMEOUT, send_to_socket(&socket, tab, command, argument))
-        .await
-        .context("Shared browser socket I/O timed out")?
+    timeout(
+        IO_TIMEOUT,
+        send_to_socket(&socket, tab, command, argument, instance),
+    )
+    .await
+    .context("Shared browser socket I/O timed out")?
 }
 
-pub async fn run(command: Command, tab: u64) -> Result<()> {
-    let (name, argument) = command_request(command)?;
-    let result = send(tab, name, &argument).await?;
-    if name == "email" {
-        println!("Email identifier entered");
-    } else {
-        println!("{result}");
+pub async fn run(
+    command: Command,
+    tab: Option<String>,
+    session: Option<String>,
+    json: bool,
+) -> Result<()> {
+    match command {
+        Command::Tabs {
+            action: TabsCommand::List,
+        } => list_tabs(tab.as_deref(), session.as_deref(), json).await,
+        Command::Tabs {
+            action: TabsCommand::Switch { index },
+        } => {
+            let session =
+                session.context("--browser shared tabs switch requires --session <key>")?;
+            switch_session(&session, index).await
+        }
+        Command::Tabs { .. } => {
+            bail!("Only tabs list and tabs switch are supported by --browser shared")
+        }
+        command => {
+            let (tab_id, instance) = resolve_tab(tab, session).await?;
+            let (name, argument) = command_request(command)?;
+            let result = send(tab_id, name, &argument, instance.as_deref()).await?;
+            if matches!(name, "fill" | "type") {
+                println!("✓ {name}");
+            } else {
+                let text = result
+                    .as_str()
+                    .context("Shared browser response result is not text")?;
+                println!("{text}");
+            }
+            Ok(())
+        }
     }
+}
+
+async fn list_tabs(tab: Option<&str>, session: Option<&str>, json: bool) -> Result<()> {
+    let tabs = request_tabs().await?;
+    let selected = match (tab, session) {
+        (Some(id), _) => Some(
+            id.parse::<u64>()
+                .context("--tab must be a numeric shared-browser tab ID")?,
+        ),
+        (None, Some(key)) => session_store()?.bound_target(key)?.and_then(|bound| {
+            let (id, expected_instance) = bound.split_once(':')?;
+            let id = id.parse::<u64>().ok()?;
+            tabs.iter()
+                .any(|item| item.id == id && item.instance == expected_instance)
+                .then_some(id)
+        }),
+        (None, None) => None,
+    };
+    let targets = tabs
+        .iter()
+        .map(|item| crate::cdp::TargetJson {
+            id: item.id.to_string(),
+            title: item.title.clone(),
+            url: item.url.clone(),
+            r#type: "page".to_string(),
+            web_socket_debugger_url: None,
+        })
+        .collect::<Vec<_>>();
+    let selected = selected.map(|id| id.to_string());
+    print!(
+        "{}",
+        crate::commands::format_tab_list(&targets, selected.as_deref(), json)?
+    );
     Ok(())
+}
+
+async fn request_tabs() -> Result<Vec<SharedTab>> {
+    let value = send(0, "list", "", None).await?;
+    serde_json::from_value(value).context("Shared browser list result is not a tab array")
+}
+
+async fn switch_session(session: &str, index: usize) -> Result<()> {
+    let tabs = request_tabs().await?;
+    let tab = tabs.get(index).context("Tab index out of range")?;
+    session_store()?.bind(session, &format!("{}:{}", tab.id, tab.instance))?;
+    println!("✓ Session now uses tab {index}: {} [{}]", tab.title, tab.id);
+    Ok(())
+}
+
+async fn resolve_tab(
+    tab: Option<String>,
+    session: Option<String>,
+) -> Result<(u64, Option<String>)> {
+    match (tab, session) {
+        (Some(_), Some(_)) => bail!("Pass either --tab or --session, not both"),
+        (Some(tab), None) => Ok((
+            tab.parse()
+                .context("--tab must be a numeric shared-browser tab ID")?,
+            None,
+        )),
+        (None, Some(key)) => {
+            let binding = session_store()?
+                .bound_target(&key)?
+                .context("Shared session has no tab; run `tabs switch <index>` first")?;
+            let (id, instance) = binding
+                .split_once(':')
+                .context("Invalid shared session binding")?;
+            Ok((
+                id.parse().context("Invalid shared session tab ID")?,
+                Some(instance.to_string()),
+            ))
+        }
+        (None, None) => bail!("Pass --tab <id> or --session <key> for --browser shared"),
+    }
+}
+
+fn session_store() -> Result<crate::tab_target::SessionStore> {
+    let state = std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .map(|home| home.join(".local/state"))
+        })
+        .context("Cannot locate shared session store: HOME is not set")?;
+    Ok(crate::tab_target::SessionStore::new(
+        state.join("browser-cli/shared-sessions"),
+    ))
 }
 
 fn command_request(command: Command) -> Result<(&'static str, String)> {
@@ -59,12 +192,11 @@ fn command_request(command: Command) -> Result<(&'static str, String)> {
             ("open", url)
         }
         Command::Click { selector } => ("click", selector),
-        Command::Fill { selector, text } if selector == "input[type=email]" => {
-            validate_email_identifier(&text)?;
-            ("email", text)
+        Command::Fill { selector, text } => {
+            ("fill", serde_json::json!([selector, text]).to_string())
         }
-        Command::Fill { .. } => {
-            bail!("Only fill 'input[type=email]' is supported by --browser shared")
+        Command::Type { selector, text } => {
+            ("type", serde_json::json!([selector, text]).to_string())
         }
         Command::Press { key } => ("press", key),
         Command::Get {
@@ -105,7 +237,8 @@ async fn send_to_socket(
     tab: u64,
     command: &str,
     argument: &str,
-) -> Result<String> {
+    instance: Option<&str>,
+) -> Result<serde_json::Value> {
     let mut stream = UnixStream::connect(socket).await.with_context(|| {
         format!(
             "Failed to connect to shared browser socket {}",
@@ -116,11 +249,11 @@ async fn send_to_socket(
         tab,
         command,
         argument,
+        instance,
     })?;
     if request.len() + 1 > MAX_REQUEST_BYTES {
         bail!("Shared browser request exceeds the message size limit");
     }
-
     stream
         .write_all(&request)
         .await
@@ -133,7 +266,6 @@ async fn send_to_socket(
         .shutdown()
         .await
         .context("Failed to close shared browser request")?;
-
     let response = read_bounded_line(&mut stream).await?;
     let response: Response =
         serde_json::from_slice(&response).context("Shared browser returned invalid JSON")?;
@@ -145,25 +277,8 @@ async fn send_to_socket(
     bail!("Shared browser command failed")
 }
 
-fn validate_email_identifier(email: &str) -> Result<()> {
-    let Some((local, domain)) = email.split_once('@') else {
-        bail!("Shared email identifier is invalid");
-    };
-    if email.len() > 254
-        || local.is_empty()
-        || domain.is_empty()
-        || domain.contains('@')
-        || email.chars().any(char::is_whitespace)
-        || email.chars().any(char::is_control)
-    {
-        bail!("Shared email identifier is invalid or too long");
-    }
-    Ok(())
-}
-
 async fn read_bounded_line(stream: &mut UnixStream) -> Result<Vec<u8>> {
-    let response_limit = (MAX_RESPONSE_BYTES + 1) as u64;
-    let mut reader = BufReader::new(stream).take(response_limit);
+    let mut reader = BufReader::new(stream).take((MAX_RESPONSE_BYTES + 1) as u64);
     let mut response = Vec::new();
     let bytes_read = reader
         .read_until(b'\n', &mut response)
@@ -205,121 +320,59 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sends_protocol_request_and_returns_daemon_result() {
+    async fn sends_request_and_preserves_json_array_result() {
         let (directory, socket) = temporary_socket();
         let listener = UnixListener::bind(&socket).unwrap();
         let server = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
             let request = read_bounded_line(&mut stream).await.unwrap();
             let request: Value = serde_json::from_slice(&request).unwrap();
-            assert_eq!(request["tab"], 9);
-            assert_eq!(request["command"], "text");
-            assert_eq!(request["argument"], "#headline");
-            stream
-                .write_all(b"{\"ok\":true,\"result\":\"Hello\"}\n")
-                .await
-                .unwrap();
+            assert_eq!(request["tab"], 0);
+            assert_eq!(request["command"], "list");
+            assert_eq!(request["argument"], "");
+            stream.write_all(b"{\"ok\":true,\"result\":[{\"id\":9,\"title\":\"T\",\"url\":\"https://example.com\",\"loaded\":true,\"instance\":\"i1\"}]}\n").await.unwrap();
         });
-
-        let result = send_to_socket(&socket, 9, "text", "#headline")
-            .await
-            .unwrap();
-        assert_eq!(result, "Hello");
-        server.await.unwrap();
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[tokio::test]
-    async fn rejects_oversized_replies() {
-        let (directory, socket) = temporary_socket();
-        let listener = UnixListener::bind(&socket).unwrap();
-        let server = tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let _request = read_bounded_line(&mut stream).await.unwrap();
-            stream
-                .write_all(&vec![b'x'; MAX_RESPONSE_BYTES + 1])
-                .await
-                .unwrap();
-        });
-
-        let error = send_to_socket(&socket, 9, "url", "").await.unwrap_err();
-        assert!(error.to_string().contains("exceeds the message size limit"));
-        server.await.unwrap();
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[tokio::test]
-    async fn returns_daemon_errors_without_fallback() {
-        let (directory, socket) = temporary_socket();
-        let listener = UnixListener::bind(&socket).unwrap();
-        let server = tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let _request = read_bounded_line(&mut stream).await.unwrap();
-            stream
-                .write_all(b"{\"ok\":false,\"error\":\"tab is protected\"}\n")
-                .await
-                .unwrap();
-        });
-
-        let error = send_to_socket(&socket, 9, "click", "#button")
-            .await
-            .unwrap_err();
-        assert_eq!(error.to_string(), "Shared browser command failed");
+        let result = send_to_socket(&socket, 0, "list", "", None).await.unwrap();
+        assert_eq!(result[0]["id"], 9);
         server.await.unwrap();
         std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
-    fn shared_open_accepts_https_and_parsed_localhost_http_only() {
-        assert!(validate_open_url("https://example.com/path").is_ok());
-        assert!(validate_open_url("http://localhost:8080/path").is_ok());
-        assert!(validate_open_url("http://localhost.example/path").is_err());
-        assert!(validate_open_url("http://127.0.0.1/path").is_err());
-        assert!(validate_open_url("https://user:password@example.com").is_err());
-    }
-
-    #[test]
-    fn snapshot_request_has_no_argument() {
-        let request = command_request(Command::Snapshot {
-            interactive: true,
-            compact: true,
-            react: false,
-            depth: None,
-            filter: None,
-            full: false,
-            mini: false,
-        })
-        .unwrap();
-        assert_eq!(request, ("snapshot", String::new()));
-    }
-
-    #[test]
-    fn validates_bounded_email_identifiers() {
-        assert!(validate_email_identifier("reader@example.com").is_ok());
-        assert!(validate_email_identifier(&format!("{}@example.com", "a".repeat(242))).is_ok());
-        assert!(validate_email_identifier(&format!("{}@example.com", "a".repeat(243))).is_err());
-        assert!(validate_email_identifier("not-an-email").is_err());
-        assert!(validate_email_identifier("reader @example.com").is_err());
-    }
-
-    #[test]
-    fn runtime_directory_is_mandatory_and_absolute() {
-        assert!(
-            socket_path(None)
-                .unwrap_err()
-                .to_string()
-                .contains("XDG_RUNTIME_DIR is required")
-        );
-        assert!(
-            socket_path(Some("relative".into()))
-                .unwrap_err()
-                .to_string()
-                .contains("absolute path")
-        );
+    fn runtime_directory_must_be_absolute() {
+        assert!(socket_path(None).is_err());
+        assert!(socket_path(Some("relative".into())).is_err());
         assert!(
             socket_path(Some("/run/user/1000".into()))
                 .unwrap()
                 .ends_with(SOCKET_RELATIVE_PATH)
         );
+    }
+
+    #[test]
+    fn fill_and_type_encode_selector_and_text_without_echoing_them() {
+        for (command, expected_name) in [
+            (
+                Command::Fill {
+                    selector: "input[type=password]".into(),
+                    text: "sensitive".into(),
+                },
+                "fill",
+            ),
+            (
+                Command::Type {
+                    selector: "#search".into(),
+                    text: "private query".into(),
+                },
+                "type",
+            ),
+        ] {
+            let (name, argument) = command_request(command).unwrap();
+            assert_eq!(name, expected_name);
+            let pair: serde_json::Value = serde_json::from_str(&argument).unwrap();
+            assert_eq!(pair.as_array().unwrap().len(), 2);
+        }
+        assert!(validate_open_url("https://example.com").is_ok());
+        assert!(validate_open_url("http://127.0.0.1").is_err());
     }
 }

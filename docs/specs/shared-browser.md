@@ -4,16 +4,18 @@
 
 ## What it must do
 
-- [x] Require an explicit numeric `--tab <id>` and reject `--session`; never discover a tab or use Chromium as a fallback.
+- [x] `tabs list` works without `--tab`; page commands accept a numeric `--tab <id>` or a shared-only `--session` binding. Never discover a target implicitly or use Chromium as a fallback.
 - [x] Connect only to `$XDG_RUNTIME_DIR/browser/shared-tab.sock`; require an absolute `XDG_RUNTIME_DIR`.
-- [x] Exchange one newline-delimited JSON request and response using `{tab,command,argument}` and `{ok,result}` or `{ok,error}`.
+- [x] Exchange one newline-delimited JSON request and response using `{tab,command,argument}` with optional expected `instance`, and `{ok,result}` or `{ok,error}`. `tabs list` sends `tab=0`, `command=list`, and an empty argument; its result is a JSON array.
 - [x] Bound socket I/O by time, 16 KiB requests, and 1 MiB replies; mask daemon error details.
 - [x] Support `open https://…` and `open http://localhost…` (parsed exact host, without URL credentials), `get url`, `get title`, `get text [selector]`, `click <selector>`, `press <key>`, and `snapshot --interactive --compact`.
-- [x] Support only `fill 'input[type=email]' <email>`; send the bounded identifier as `email` and never print it or expose daemon error details.
+- [x] Support `fill <selector> <text>` and `type <selector> <text>`; encode `[selector,text]` as a JSON string in `argument` and never print either value.
 - [x] Return an explicit error for commands or snapshot options outside this supported set.
+- [x] List JSON uses string `id`, `title`, `url`, and `selected`; human output uses zero-based indexes and shows ID, title, and URL.
+- [x] `tabs switch INDEX` requires `--session`, uses zero-based indexes, binds without GUI focus changes, and keeps shared-session bindings separate from Chromium bindings. Every session-target command sends its expected daemon `instance`.
 - [x] Leave tab authorization and protection decisions to the daemon.
-- [x] Use no Secrets Broker or credential handling in this backend.
-- [x] Send an empty snapshot argument; verify protocol requests and masked daemon errors over a real temporary Unix socket.
+- [x] Do not print fill/type arguments or daemon result text for these commands.
+- [x] Send an empty snapshot argument and mask daemon errors over a real temporary Unix socket.
 
 ## How it works
 
@@ -22,17 +24,17 @@
 ## Implementation inventory
 
 - `src/main.rs` — explicit backend and tab requirements.
-- `src/shared.rs` — socket protocol, bounded I/O, command mapping, and transport tests.
-- `tests/cli.rs` — backend selection and unsupported-command tests.
+- `src/shared.rs` — socket protocol, shared tab listing/selection, session bindings, bounded I/O, command mapping, and transport tests.
+- `tests/cli.rs` — backend selection, shared tab selection, and unsupported-command tests.
 
 ## Tests asserting this spec
 
-- `src/shared.rs` — temporary Unix socket checks protocol fields, response handling, daemon errors, and runtime directory validation.
-- `tests/cli.rs` — process tests check required explicit tab, session rejection, and no fallback for unsupported commands.
+- `src/shared.rs` — temporary Unix socket checks list protocol fields, JSON array handling, and runtime directory validation.
+- `tests/cli.rs` — process tests check selector requirements, shared listing and switching, fill/type argument encoding and output privacy, and no fallback for unsupported commands.
 
 ## Known gaps (current cycle)
 
-- None.
+- [ ] File attachment and trust-level behavior are not verified for this CLI backend.
 
 ## Out of scope
 

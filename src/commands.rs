@@ -388,33 +388,45 @@ pub async fn cmd_tabs(
 async fn print_tab_list(config: &BrowserConfig, json: bool) -> Result<()> {
     let targets = cdp::get_targets(config.port).await?;
     let selected = selected_tab_id(config)?;
+    print!("{}", format_tab_list(&targets, selected.as_deref(), json)?);
+    Ok(())
+}
+
+pub fn format_tab_list(
+    targets: &[cdp::TargetJson],
+    selected: Option<&str>,
+    json: bool,
+) -> Result<String> {
     if json {
         let tabs: Vec<_> = targets
             .iter()
-            .map(|t| {
+            .map(|target| {
                 serde_json::json!({
-                    "title": t.title,
-                    "url": t.url,
-                    "id": t.id,
-                    "selected": selected.as_deref() == Some(t.id.as_str()),
+                    "title": target.title,
+                    "url": target.url,
+                    "id": target.id,
+                    "selected": selected == Some(target.id.as_str()),
                 })
             })
             .collect();
-        println!("{}", serde_json::to_string_pretty(&tabs)?);
-        return Ok(());
+        return Ok(format!("{}\n", serde_json::to_string_pretty(&tabs)?));
     }
-    for (i, target) in targets.iter().enumerate() {
-        let mark = if selected.as_deref() == Some(target.id.as_str()) {
-            "*"
-        } else {
-            " "
-        };
-        println!(
-            "{mark}{i}: [{}] {} - {}",
-            target.id, target.title, target.url
-        );
-    }
-    Ok(())
+    let lines = targets
+        .iter()
+        .enumerate()
+        .map(|(index, target)| {
+            let mark = if selected == Some(target.id.as_str()) {
+                "*"
+            } else {
+                " "
+            };
+            format!(
+                "{mark}{index}: [{}] {} - {}",
+                target.id, target.title, target.url
+            )
+        })
+        .collect::<Vec<_>>();
+    Ok(lines.join("\n") + if lines.is_empty() { "" } else { "\n" })
 }
 
 /// The tab this invocation would act on, without creating one.

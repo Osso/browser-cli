@@ -317,16 +317,15 @@ async fn main() -> Result<()> {
         return wpe::run(cli.command, port, session, cli.tab, cli.json).await;
     }
     if matches!(cli.browser, BrowserKind::Shared) {
-        if cli.session.is_some() {
-            bail!("--browser shared does not support --session; pass --tab <id>");
-        }
-        let tab = cli
-            .tab
-            .context("--tab <id> is required for --browser shared")?;
-        let tab = tab
-            .parse::<u64>()
-            .context("--tab must be a numeric shared-browser tab ID")?;
-        return shared::run(cli.command, tab).await;
+        let (tab, session) = if cli.tab.is_some() || cli.session.is_some() {
+            (cli.tab, cli.session)
+        } else {
+            (
+                std::env::var("BROWSER_CLI_TAB").ok(),
+                std::env::var("BROWSER_CLI_SESSION").ok(),
+            )
+        };
+        return shared::run(cli.command, tab, session, cli.json).await;
     }
     let browser = cdp::BrowserConfig {
         port: cli.port.unwrap_or(DEFAULT_CDP_PORT),
