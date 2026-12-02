@@ -26,6 +26,47 @@ fn browser_cli(args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
 }
 
 #[test]
+fn wpe_requires_an_explicit_driver_port() {
+    let output = browser_cli(
+        &[
+            "--browser",
+            "wpe",
+            "--session",
+            "isolated",
+            "open",
+            "https://example.com",
+        ],
+        &[],
+    );
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("--port is required for --browser wpe"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn wpe_unsupported_commands_do_not_fall_back_to_cdp() {
+    let output = browser_cli(
+        &[
+            "--browser",
+            "wpe",
+            "--port",
+            "1",
+            "--session",
+            "isolated",
+            "eval",
+            "1",
+        ],
+        &[],
+    );
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("no CDP fallback"), "{stderr}");
+}
+
+#[test]
 fn page_commands_without_a_tab_or_session_fail_instead_of_using_the_active_tab() {
     // Port 1 has no browser: the command must fail on selection before touching Chrome.
     for args in [

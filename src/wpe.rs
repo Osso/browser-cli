@@ -136,6 +136,10 @@ struct SessionLock(std::fs::File);
 impl SessionLock {
     fn acquire(session: &str) -> Result<Self> {
         let path = session_store_path(session)?.with_extension("lock");
+        Self::acquire_path(&path)
+    }
+
+    fn acquire_path(path: &Path) -> Result<Self> {
         let parent = path.parent().context("WPE session store has no parent")?;
         std::fs::create_dir_all(parent).context("Failed to create WPE session store")?;
         let file = std::fs::OpenOptions::new()
@@ -268,7 +272,10 @@ fn validate_session_record(data: &str, port: u16, session: &str) -> Result<Strin
     let record: WpeSessionRecord =
         serde_json::from_str(data).context("WPE named session record is invalid")?;
     if record.port != port {
-        bail!("WPE named session '{session}' belongs to driver port {}; refusing to use it on port {port}", record.port);
+        bail!(
+            "WPE named session '{session}' belongs to driver port {}; refusing to use it on port {port}",
+            record.port
+        );
     }
     Ok(record.session_id)
 }
@@ -678,12 +685,43 @@ mod tests {
         assert_ne!(research, testing);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn named_session_lock_serializes_concurrent_commands() {
+        use std::{sync::mpsc, thread, time::Duration};
+
+        let root =
+            std::env::temp_dir().join(format!("browser-cli-wpe-lock-{}", std::process::id()));
+        let path = root.join("session.lock");
+        let first = SessionLock::acquire_path(&path).unwrap();
+        let (sender, receiver) = mpsc::channel();
+        let worker_path = path.clone();
+        let worker = thread::spawn(move || {
+            let _second = SessionLock::acquire_path(&worker_path).unwrap();
+            sender.send(()).unwrap();
+        });
+
+        assert!(receiver.recv_timeout(Duration::from_millis(50)).is_err());
+        drop(first);
+        receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        worker.join().unwrap();
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
+
     #[test]
     fn named_session_refuses_a_different_driver_port() {
         let record = r#"{"port":4444,"session_id":"wpe-1"}"#;
-        assert_eq!(validate_session_record(record, 4444, "research").unwrap(), "wpe-1");
+        assert_eq!(
+            validate_session_record(record, 4444, "research").unwrap(),
+            "wpe-1"
+        );
         let error = validate_session_record(record, 4445, "research").unwrap_err();
-        assert!(error.to_string().contains("refusing to use it on port 4445"));
+        assert!(
+            error
+                .to_string()
+                .contains("refusing to use it on port 4445")
+        );
     }
 
     #[tokio::test]
@@ -692,14 +730,26 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let replies = vec![
             ("/url", json!({"value":null})),
-            ("/element", json!({"value":{"element-6066-11e4-a52e-4f735466cecf":"e1"}})),
+            (
+                "/element",
+                json!({"value":{"element-6066-11e4-a52e-4f735466cecf":"e1"}}),
+            ),
             ("/element/e1/clear", json!({"value":null})),
             ("/element/e1/value", json!({"value":null})),
-            ("/element", json!({"value":{"element-6066-11e4-a52e-4f735466cecf":"e1"}})),
+            (
+                "/element",
+                json!({"value":{"element-6066-11e4-a52e-4f735466cecf":"e1"}}),
+            ),
             ("/element/e1/value", json!({"value":null})),
-            ("/element", json!({"value":{"element-6066-11e4-a52e-4f735466cecf":"e1"}})),
+            (
+                "/element",
+                json!({"value":{"element-6066-11e4-a52e-4f735466cecf":"e1"}}),
+            ),
             ("/element/e1/click", json!({"value":null})),
-            ("/element/active", json!({"value":{"element-6066-11e4-a52e-4f735466cecf":"e1"}})),
+            (
+                "/element/active",
+                json!({"value":{"element-6066-11e4-a52e-4f735466cecf":"e1"}}),
+            ),
             ("/element/e1/value", json!({"value":null})),
         ];
         let server = tokio::spawn(response(listener, replies));
@@ -719,7 +769,10 @@ mod tests {
 
         let requests = server.await.unwrap();
         assert_eq!(requests[0].1, json!({"url":"https://example.test"}));
-        assert_eq!(requests[1].1, json!({"using":"css selector","value":"#email"}));
+        assert_eq!(
+            requests[1].1,
+            json!({"using":"css selector","value":"#email"})
+        );
         assert_eq!(requests[3].1["text"], "reader@example.test");
         assert_eq!(requests[5].1["text"], "!");
         assert_eq!(requests[7].0.rsplit('/').next(), Some("click"));

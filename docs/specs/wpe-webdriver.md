@@ -11,7 +11,9 @@
 - [x] Support navigation, URL/title/text, CSS click/fill/type, active-element key press, selector/millisecond wait, interactive DOM label snapshot, and session close.
 - [x] Label snapshot output as an interactive DOM label list, not a full accessibility tree.
 - [x] Return explicit unsupported-command errors without CDP fallback.
-- [x] Exercise W3C session capabilities and explicit window selection with a simulated loopback driver.
+- [x] Exercise W3C session capabilities, navigation, native element actions, and explicit window selection with a simulated loopback driver.
+- [x] Verify separate named-session files, driver-port binding, and blocking lock acquisition for competing commands.
+- [x] Verify the CLI requires an explicit WPE port and rejects unsupported commands without CDP fallback.
 
 ## How it works
 
@@ -24,7 +26,8 @@
 
 ## Tests asserting this spec
 
-- `src/wpe.rs` — loopback HTTP fixtures check session capabilities, explicit window selection, and wrong-handle rejection.
+- `src/wpe.rs` — loopback HTTP fixtures check session capabilities, navigation, fill/type/click/press endpoints, and window selection; local tests check session-file separation, driver-port binding, command locking, and wrong-handle rejection.
+- `tests/cli.rs` — command-process tests check explicit WPE port selection and unsupported-command failure before driver connection.
 
 ## Known gaps (current cycle)
 
