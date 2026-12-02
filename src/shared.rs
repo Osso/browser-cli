@@ -338,10 +338,80 @@ mod tests {
         std::fs::remove_dir_all(directory).unwrap();
     }
 
+    #[tokio::test]
+    async fn rejects_oversized_replies() {
+        let (directory, socket) = temporary_socket();
+        let listener = UnixListener::bind(&socket).unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _request = read_bounded_line(&mut stream).await.unwrap();
+            stream
+                .write_all(&vec![b'x'; MAX_RESPONSE_BYTES + 1])
+                .await
+                .unwrap();
+        });
+        let error = send_to_socket(&socket, 9, "url", "", None)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("exceeds the message size limit"));
+        server.await.unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn returns_daemon_errors_without_exposing_details() {
+        let (directory, socket) = temporary_socket();
+        let listener = UnixListener::bind(&socket).unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _request = read_bounded_line(&mut stream).await.unwrap();
+            stream
+                .write_all(b"{\"ok\":false,\"error\":\"tab is protected\"}\n")
+                .await
+                .unwrap();
+        });
+        let error = send_to_socket(&socket, 9, "click", "#button", None)
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_string(), "Shared browser command failed");
+        server.await.unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn snapshot_argument_is_empty_and_open_url_validation_is_preserved() {
+        let request = command_request(Command::Snapshot {
+            interactive: true,
+            compact: true,
+            react: false,
+            depth: None,
+            filter: None,
+            full: false,
+            mini: false,
+        })
+        .unwrap();
+        assert_eq!(request, ("snapshot", String::new()));
+        assert!(validate_open_url("https://example.com/path").is_ok());
+        assert!(validate_open_url("http://localhost:8080/path").is_ok());
+        assert!(validate_open_url("http://localhost.example/path").is_err());
+        assert!(validate_open_url("http://127.0.0.1/path").is_err());
+        assert!(validate_open_url("https://user:password@example.com").is_err());
+    }
+
     #[test]
     fn runtime_directory_must_be_absolute() {
-        assert!(socket_path(None).is_err());
-        assert!(socket_path(Some("relative".into())).is_err());
+        assert!(
+            socket_path(None)
+                .unwrap_err()
+                .to_string()
+                .contains("XDG_RUNTIME_DIR is required")
+        );
+        assert!(
+            socket_path(Some("relative".into()))
+                .unwrap_err()
+                .to_string()
+                .contains("absolute path")
+        );
         assert!(
             socket_path(Some("/run/user/1000".into()))
                 .unwrap()
@@ -372,7 +442,5 @@ mod tests {
             let pair: serde_json::Value = serde_json::from_str(&argument).unwrap();
             assert_eq!(pair.as_array().unwrap().len(), 2);
         }
-        assert!(validate_open_url("https://example.com").is_ok());
-        assert!(validate_open_url("http://127.0.0.1").is_err());
     }
 }
