@@ -97,7 +97,7 @@ browser-cli --browser shared --tab 9 press Enter
 browser-cli --browser shared --tab 9 snapshot --interactive --compact
 ```
 
-The supported commands are HTTPS or exact `http://localhost` `open` (without URL credentials), `get url/title/text`, `click`, `fill`, `type`, `press`, and `snapshot --interactive --compact`. Fill and type send `[selector,text]` as a JSON string and do not echo either value. Snapshot output uses accessible DOM labels, not an accessibility-tree query. Snapshot requests carry an empty argument. Socket requests are limited to 16 KiB and replies to 1 MiB. Other commands return an explicit unsupported-command error. See [the shared-browser contract](docs/specs/shared-browser.md).
+**Compatibility status:** The normal browser and installed CLI have been tested together for tab discovery, direct ID access, session switching, reading URL/title/text, and filling and clicking on a background page. `snapshot --interactive --compact` currently returns DOM control labels and selectors, not the standard accessibility snapshot. Tab creation/closure, capture, runtime inspection, file attachments, and Secrets Broker integration are not verified on this target. These are gaps relative to [the existing browser-cli commands](src/commands.rs), not a different command contract.
 
 ## Secrets Broker integration
 
