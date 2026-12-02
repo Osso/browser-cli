@@ -26,7 +26,7 @@
 
 ## Tests asserting this spec
 
-- `src/wpe.rs` — loopback HTTP fixtures check session capabilities, navigation, fill/type/click/press endpoints, and window selection; local tests check session-file separation, driver-port binding, command locking, wrong-handle rejection, and compact snapshot serialization.
+- `src/wpe.rs` — loopback HTTP fixtures check session capabilities, navigation, URL/title/text getters, fill/type/click/press endpoints, and window selection; local tests check session-file separation, driver-port binding, command locking, wrong-handle rejection, and compact snapshot serialization.
 - `tests/cli.rs` — command-process tests check explicit WPE port selection and unsupported-command failure before driver connection.
 
 ## Known gaps (current cycle)

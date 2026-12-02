@@ -313,15 +313,7 @@ fn validate_command(command: &Command) -> Result<()> {
             url: None,
             load: None,
         } => Ok(()),
-        Command::Snapshot {
-            interactive: true,
-            compact: _,
-            react: false,
-            depth: None,
-            filter: None,
-            full: false,
-            mini: false,
-        } => Ok(()),
+        Command::Snapshot { .. } if is_supported_interactive_snapshot(command) => Ok(()),
         Command::Wait { .. } => bail!(
             "WPE supports only selector or millisecond waits; URL and load-state waits are unsupported"
         ),
@@ -330,6 +322,21 @@ fn validate_command(command: &Command) -> Result<()> {
         ),
         _ => bail!("This command is not supported for --browser wpe; no CDP fallback is available"),
     }
+}
+
+fn is_supported_interactive_snapshot(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Snapshot {
+            interactive: true,
+            react: false,
+            depth: None,
+            filter: None,
+            full: false,
+            mini: false,
+            ..
+        }
+    )
 }
 
 fn require_session(session: Option<String>) -> Result<String> {
@@ -458,35 +465,33 @@ fn w3c_key(key: &str) -> String {
 
 async fn get(driver: &Driver, what: GetCommand, json_output: bool) -> Result<()> {
     match what {
-        GetCommand::Url => {
-            let v = driver
-                .request(reqwest::Method::GET, &driver.session_path("url"), None)
-                .await?;
-            print_value("url", v, json_output);
-        }
-        GetCommand::Title => {
-            let v = driver
-                .request(reqwest::Method::GET, &driver.session_path("title"), None)
-                .await?;
-            print_value("title", v, json_output);
-        }
-        GetCommand::Text { selector } => {
-            let id = driver
-                .element(selector.as_deref().unwrap_or("body"))
-                .await?;
-            let v = driver
-                .request(
-                    reqwest::Method::GET,
-                    &driver.session_path(&format!("element/{id}/text")),
-                    None,
-                )
-                .await?;
-            print_value("text", v, json_output);
-        }
+        GetCommand::Url => get_page_field(driver, "url", json_output).await,
+        GetCommand::Title => get_page_field(driver, "title", json_output).await,
+        GetCommand::Text { selector } => get_text(driver, selector.as_deref(), json_output).await,
         _ => bail!(
             "WPE supports get url, get title, and get text only; other get operations are not supported"
         ),
     }
+}
+
+async fn get_page_field(driver: &Driver, field: &str, json_output: bool) -> Result<()> {
+    let value = driver
+        .request(reqwest::Method::GET, &driver.session_path(field), None)
+        .await?;
+    print_value(field, value, json_output);
+    Ok(())
+}
+
+async fn get_text(driver: &Driver, selector: Option<&str>, json_output: bool) -> Result<()> {
+    let id = driver.element(selector.unwrap_or("body")).await?;
+    let value = driver
+        .request(
+            reqwest::Method::GET,
+            &driver.session_path(&format!("element/{id}/text")),
+            None,
+        )
+        .await?;
+    print_value("text", value, json_output);
     Ok(())
 }
 
@@ -667,6 +672,50 @@ mod tests {
         let requests = server.await.unwrap();
         assert!(requests[1].0.ends_with("/window"));
         assert_eq!(requests[1].1, json!({"handle":"handle-b"}));
+    }
+
+    #[tokio::test]
+    async fn page_url_title_and_selected_element_text_use_w3c_getters() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(response(
+            listener,
+            vec![
+                ("/url", json!({"value":"https://example.test"})),
+                ("/title", json!({"value":"Example"})),
+                (
+                    "/element",
+                    json!({"value":{"element-6066-11e4-a52e-4f735466cecf":"e1"}}),
+                ),
+                ("/element/e1/text", json!({"value":"Visible text"})),
+            ],
+        ));
+        let driver = Driver {
+            client: reqwest::Client::new(),
+            base: format!("http://{addr}"),
+            session_id: "session-a".into(),
+        };
+
+        get(&driver, GetCommand::Url, false).await.unwrap();
+        get(&driver, GetCommand::Title, false).await.unwrap();
+        get(
+            &driver,
+            GetCommand::Text {
+                selector: Some("main".into()),
+            },
+            false,
+        )
+        .await
+        .unwrap();
+
+        let requests = server.await.unwrap();
+        assert!(requests[0].0.ends_with("/url"));
+        assert!(requests[1].0.ends_with("/title"));
+        assert_eq!(
+            requests[2].1,
+            json!({"using":"css selector","value":"main"})
+        );
+        assert!(requests[3].0.ends_with("/element/e1/text"));
     }
 
     #[tokio::test]
