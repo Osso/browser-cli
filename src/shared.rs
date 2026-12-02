@@ -75,7 +75,7 @@ pub async fn run(
         Command::Tabs { .. } => {
             bail!("Only tabs list and tabs switch are supported by --browser shared")
         }
-        command => run_page_command(command, tab, session).await,
+        command => run_page_command(command, tab, session, json).await,
     }
 }
 
@@ -88,6 +88,7 @@ async fn run_page_command(
     command: Command,
     tab: Option<String>,
     session: Option<String>,
+    json: bool,
 ) -> Result<()> {
     let (tab_id, instance) = resolve_tab(tab, session).await?;
     let (name, argument) = command_request(command)?;
@@ -98,7 +99,11 @@ async fn run_page_command(
         let text = result
             .as_str()
             .context("Shared browser response result is not text")?;
-        println!("{text}");
+        if json && matches!(name, "title" | "url") {
+            println!("{}", serde_json::json!({(name): text}));
+        } else {
+            println!("{text}");
+        }
     }
     Ok(())
 }
@@ -198,10 +203,7 @@ fn session_store() -> Result<crate::tab_target::SessionStore> {
 
 fn command_request(command: Command) -> Result<(&'static str, String)> {
     let request = match command {
-        Command::Open { url } => {
-            validate_open_url(&url)?;
-            ("open", url)
-        }
+        Command::Open { url } => ("open", normalize_open_url(&url)),
         Command::Click { selector } => ("click", selector),
         Command::Fill { selector, text } => {
             ("fill", serde_json::json!([selector, text]).to_string())
@@ -234,14 +236,12 @@ fn get_request(what: GetCommand) -> Result<(&'static str, String)> {
     }
 }
 
-fn validate_open_url(value: &str) -> Result<()> {
-    let url = reqwest::Url::parse(value).context("Shared open requires a valid URL")?;
-    let is_https = url.scheme() == "https";
-    let is_localhost_http = url.scheme() == "http" && url.host_str() == Some("localhost");
-    if (!is_https && !is_localhost_http) || !url.username().is_empty() || url.password().is_some() {
-        bail!("Shared open allows HTTPS or http://localhost without URL credentials");
+fn normalize_open_url(value: &str) -> String {
+    if value.contains("://") {
+        value.to_string()
+    } else {
+        format!("https://{value}")
     }
-    Ok(())
 }
 
 async fn send_to_socket(
@@ -392,7 +392,7 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_argument_is_empty_and_open_url_validation_is_preserved() {
+    fn snapshot_argument_is_empty_and_open_url_matches_chromium_normalization() {
         let request = command_request(Command::Snapshot {
             interactive: true,
             compact: true,
@@ -404,11 +404,28 @@ mod tests {
         })
         .unwrap();
         assert_eq!(request, ("snapshot", String::new()));
-        assert!(validate_open_url("https://example.com/path").is_ok());
-        assert!(validate_open_url("http://localhost:8080/path").is_ok());
-        assert!(validate_open_url("http://localhost.example/path").is_err());
-        assert!(validate_open_url("http://127.0.0.1/path").is_err());
-        assert!(validate_open_url("https://user:password@example.com").is_err());
+        assert_eq!(
+            command_request(Command::Open {
+                url: "example.com/path".into(),
+            })
+            .unwrap(),
+            ("open", "https://example.com/path".into())
+        );
+        assert_eq!(
+            command_request(Command::Open {
+                url: "http://example.com/path".into(),
+            })
+            .unwrap(),
+            ("open", "http://example.com/path".into())
+        );
+        assert!(
+            command_request(Command::Get {
+                what: GetCommand::Html {
+                    selector: "main".into(),
+                },
+            })
+            .is_err()
+        );
     }
 
     #[test]

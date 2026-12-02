@@ -89,13 +89,17 @@ browser-cli --browser shared --json tabs list
 browser-cli --browser shared --tab 9 get url
 browser-cli --browser shared --session research tabs switch 0
 browser-cli --browser shared --session research get url
-browser-cli --browser shared --tab 9 open https://example.com
+browser-cli --browser shared --tab 9 open example.com
+browser-cli --browser shared --tab 9 open http://example.com
+browser-cli --browser shared --tab 9 --json get title
 browser-cli --browser shared --tab 9 get text '#headline'
 browser-cli --browser shared --tab 9 click '#continue'
 browser-cli --browser shared --tab 9 fill 'input[type=email]' reader@example.com
 browser-cli --browser shared --tab 9 press Enter
 browser-cli --browser shared --tab 9 snapshot --interactive --compact
 ```
+
+`open` adds `https://` to a host without a scheme and accepts explicit HTTP URLs. `--json get title` and `--json get url` return the same field objects as Chromium. Fill and type send `[selector,text]` as a JSON string and do not echo either value.
 
 **Compatibility status:** The normal browser and installed CLI have been tested together for tab discovery, direct ID access, session switching, reading URL/title/text, and filling and clicking on a background page. `snapshot --interactive --compact` currently returns DOM control labels and selectors, not the standard accessibility snapshot. Tab creation/closure, capture, runtime inspection, file attachments, and Secrets Broker integration are not verified on this target. These are gaps relative to [the existing browser-cli commands](src/commands.rs), not a different command contract.
 

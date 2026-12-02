@@ -317,13 +317,10 @@ async fn main() -> Result<()> {
         return wpe::run(cli.command, port, session, cli.tab, cli.json).await;
     }
     if matches!(cli.browser, BrowserKind::Shared) {
-        let (tab, session) = if cli.tab.is_some() || cli.session.is_some() {
-            (cli.tab, cli.session)
-        } else {
-            (
-                std::env::var("BROWSER_CLI_TAB").ok(),
-                std::env::var("BROWSER_CLI_SESSION").ok(),
-            )
+        let (tab, session) = match selected_tab(cli.tab, cli.session)? {
+            Some(tab_target::TabSelector::Tab(tab)) => (Some(tab), None),
+            Some(tab_target::TabSelector::Session(session)) => (None, Some(session)),
+            None => (None, None),
         };
         return shared::run(cli.command, tab, session, cli.json).await;
     }

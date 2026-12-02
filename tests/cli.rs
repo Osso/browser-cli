@@ -141,6 +141,43 @@ fn shared_list_returns_existing_cli_json_fields_without_a_selector() {
 }
 
 #[test]
+fn shared_json_get_title_and_url_match_chromium_field_output() {
+    let runtime =
+        std::env::temp_dir().join(format!("browser-cli-shared-json-{}", std::process::id()));
+    let socket_dir = runtime.join("browser");
+    std::fs::create_dir_all(&socket_dir).unwrap();
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let listener = UnixListener::bind(socket_dir.join("shared-tab.sock")).unwrap();
+    let server = std::thread::spawn(move || {
+        for (field, result) in [("title", "Example"), ("url", "https://example.com")] {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = std::io::BufReader::new(stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(request["command"], field);
+            let response = serde_json::json!({"ok": true, "result": result}).to_string() + "\n";
+            reader.into_inner().write_all(response.as_bytes()).unwrap();
+        }
+    });
+    for (field, result) in [("title", "Example"), ("url", "https://example.com")] {
+        let output = browser_cli(
+            &["--browser", "shared", "--tab", "9", "--json", "get", field],
+            &[("XDG_RUNTIME_DIR", runtime.to_str().unwrap())],
+        );
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(value, serde_json::json!({field: result}));
+    }
+    server.join().unwrap();
+    std::fs::remove_dir_all(runtime).unwrap();
+}
+
+#[test]
 fn shared_session_binding_sends_instance_and_rejects_stale_instance_after_restart() {
     let runtime =
         std::env::temp_dir().join(format!("browser-cli-shared-session-{}", std::process::id()));
@@ -227,6 +264,42 @@ fn shared_session_binding_sends_instance_and_rejects_stale_instance_after_restar
     );
     server.join().unwrap();
     std::fs::remove_dir_all(runtime).unwrap();
+}
+
+#[test]
+fn shared_tabs_list_and_switch_reject_conflicting_selectors_before_connecting() {
+    for args in [
+        vec![
+            "--browser",
+            "shared",
+            "--tab",
+            "9",
+            "--session",
+            "s",
+            "tabs",
+            "list",
+        ],
+        vec![
+            "--browser",
+            "shared",
+            "--tab",
+            "9",
+            "--session",
+            "s",
+            "tabs",
+            "switch",
+            "0",
+        ],
+    ] {
+        let output = browser_cli(&args, &[]);
+        assert!(!output.status.success(), "{args:?} succeeded");
+        assert!(
+            String::from_utf8(output.stderr)
+                .unwrap()
+                .contains("either --tab or --session"),
+            "{args:?} should reject conflicting selectors before socket access"
+        );
+    }
 }
 
 #[test]
