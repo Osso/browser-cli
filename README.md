@@ -65,6 +65,20 @@ reach keyring and native desktop integrations. An explicit non-empty
 `WAYLAND_DISPLAY` takes precedence. Otherwise, a non-empty `DISPLAY` preserves
 X11 behavior and disables socket discovery.
 
+## WPE WebDriver
+
+Select WPE explicitly. WPE requires a local W3C WebDriver port, a release browser binary, and a named session. The WPE path never starts or attaches Chromium and never falls back to CDP.
+
+```bash
+export BROWSER_CLI_WPE_BINARY=/absolute/path/to/wpe-browser
+browser-cli --browser wpe --port 4444 --session research open https://example.com
+browser-cli --browser wpe --port 4444 --session research get title
+browser-cli --browser wpe --port 4444 --session research snapshot --interactive
+browser-cli --browser wpe --port 4444 --session research close
+```
+
+The named session is an independent persistent WebDriver session. A WPE session with multiple window handles requires an explicit `--tab <handle>`; browser-cli rejects a handle that does not belong to that named session. WPE supports navigation, URL/title/text, CSS click/fill/type, key press, selector or millisecond wait, interactive DOM labels, and close. The snapshot is **not** a full accessibility tree. Unsupported commands return an error and do not use CDP. See [the WPE contract](docs/specs/wpe-webdriver.md) and [operation details](docs/wiki/systems/wpe-webdriver.md), including simulated-driver coverage.
+
 ## Secrets Broker integration
 
 `browser-cli` uses published `secrets-broker-client` v0.3.0, pinned to exact git revision `9439cfa62098a6213daa466f69449bc8a99805fc`, for socket framing and protocol transport. It never opens the credential store or accepts credential values as arguments. The broker service listens on `/run/secrets-broker/broker.sock` by default.

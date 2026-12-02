@@ -8,20 +8,32 @@ mod snapshot;
 #[cfg(test)]
 mod snapshot_tests;
 mod tab_target;
+mod wpe;
 
 use anyhow::{Context, Result, bail};
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
 const DEFAULT_CDP_PORT: u16 = 9222;
+
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+enum BrowserKind {
+    #[default]
+    Chromium,
+    Wpe,
+}
 
 #[derive(Parser)]
 #[command(name = "browser-cli")]
 #[command(about = "Browser automation CLI using Chrome DevTools Protocol")]
 struct Cli {
-    /// CDP port to connect to
-    #[arg(long, default_value_t = DEFAULT_CDP_PORT)]
-    port: u16,
+    /// Browser automation backend
+    #[arg(long, value_enum, default_value_t = BrowserKind::Chromium)]
+    browser: BrowserKind,
+
+    /// Local browser driver port (CDP for Chromium; required for WPE)
+    #[arg(long)]
+    port: Option<u16>,
 
     /// Output as JSON
     #[arg(long)]
@@ -295,8 +307,15 @@ fn selected_tab(
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    if matches!(cli.browser, BrowserKind::Wpe) {
+        let session = cli
+            .session
+            .or_else(|| std::env::var("BROWSER_CLI_SESSION").ok());
+        let port = cli.port.context("--port is required for --browser wpe")?;
+        return wpe::run(cli.command, port, session, cli.tab, cli.json).await;
+    }
     let browser = cdp::BrowserConfig {
-        port: cli.port,
+        port: cli.port.unwrap_or(DEFAULT_CDP_PORT),
         user_data_dir: cli.user_data_dir,
         tab: selected_tab(cli.tab, cli.session)?,
     };
