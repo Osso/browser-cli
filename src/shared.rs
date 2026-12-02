@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::time::{Duration, timeout};
 
@@ -162,22 +162,24 @@ fn validate_email_identifier(email: &str) -> Result<()> {
 }
 
 async fn read_bounded_line(stream: &mut UnixStream) -> Result<Vec<u8>> {
+    let response_limit = (MAX_RESPONSE_BYTES + 1) as u64;
+    let mut reader = BufReader::new(stream).take(response_limit);
     let mut response = Vec::new();
-    let mut byte = [0_u8; 1];
-    loop {
-        match stream
-            .read(&mut byte)
-            .await
-            .context("Failed to read shared browser response")?
-        {
-            0 => bail!("Shared browser closed the socket before completing its response"),
-            _ if byte[0] == b'\n' => return Ok(response),
-            _ if response.len() >= MAX_RESPONSE_BYTES => {
-                bail!("Shared browser response exceeds the message size limit")
-            }
-            _ => response.push(byte[0]),
+    let bytes_read = reader
+        .read_until(b'\n', &mut response)
+        .await
+        .context("Failed to read shared browser response")?;
+    if response.last() == Some(&b'\n') {
+        response.pop();
+        if response.len() > MAX_RESPONSE_BYTES {
+            bail!("Shared browser response exceeds the message size limit");
         }
+        return Ok(response);
     }
+    if bytes_read > MAX_RESPONSE_BYTES {
+        bail!("Shared browser response exceeds the message size limit");
+    }
+    bail!("Shared browser closed the socket before completing its response")
 }
 
 #[cfg(test)]
@@ -223,6 +225,25 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(result, "Hello");
+        server.await.unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn rejects_oversized_replies() {
+        let (directory, socket) = temporary_socket();
+        let listener = UnixListener::bind(&socket).unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _request = read_bounded_line(&mut stream).await.unwrap();
+            stream
+                .write_all(&vec![b'x'; MAX_RESPONSE_BYTES + 1])
+                .await
+                .unwrap();
+        });
+
+        let error = send_to_socket(&socket, 9, "url", "").await.unwrap_err();
+        assert!(error.to_string().contains("exceeds the message size limit"));
         server.await.unwrap();
         std::fs::remove_dir_all(directory).unwrap();
     }
