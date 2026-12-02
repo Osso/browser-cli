@@ -25,7 +25,7 @@ enum BrowserKind {
 
 #[derive(Parser)]
 #[command(name = "browser-cli")]
-#[command(about = "Browser automation CLI using Chrome DevTools Protocol")]
+#[command(about = "Browser automation via Chromium CDP or WPE WebDriver")]
 struct Cli {
     /// Browser automation backend
     #[arg(long, value_enum, default_value_t = BrowserKind::Chromium)]

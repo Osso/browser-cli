@@ -1,6 +1,6 @@
 # browser-cli
 
-Browser automation CLI using Chrome DevTools Protocol. Connects directly to Chrome via CDP without requiring Node.js or Playwright.
+Browser automation CLI using Chromium through Chrome DevTools Protocol or explicitly selected WPE through W3C WebDriver. It does not require Node.js or Playwright.
 
 ## Installation
 

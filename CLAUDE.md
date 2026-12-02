@@ -1,6 +1,6 @@
 # browser-cli
 
-Rust CLI for browser automation via Chrome DevTools Protocol.
+Rust CLI for browser automation via Chromium CDP or explicit WPE WebDriver.
 
 ## Structure
 
@@ -11,6 +11,7 @@ src/
   cdp.rs        - CDP target discovery and browser interaction
   commands.rs   - direct browser command handlers
   tab_target.rs - --tab/--session selection and session-to-tab store
+  wpe.rs        - local W3C WebDriver transport and named WPE sessions
 ```
 
 Broker integration is deliberately credential-free: browser-cli sends only a named scope and active CDP target ID to Secrets Broker.
@@ -24,6 +25,12 @@ Broker integration is deliberately credential-free: browser-cli sends only a nam
 - Commands use CSS selectors for element targeting
 - `click` rejects zero-size targets and dispatches real CDP pointer events; do not replace it with DOM `.click()` for custom controls
 - Screenshots output JPEG quality 15
+
+## WPE WebDriver
+
+- `--browser wpe` connects only to `127.0.0.1:<--port>`; `--port` and absolute `BROWSER_CLI_WPE_BINARY` are required.
+- WPE uses independent persisted W3C sessions by name, passes `--automation` to the release browser, and requires `--tab` when a session has multiple window handles.
+- WPE command support and tested coverage live in `docs/specs/wpe-webdriver.md`; unsupported commands never fall back to CDP.
 
 ## Tab selection
 
