@@ -319,34 +319,28 @@ async fn main() -> Result<()> {
         user_data_dir: cli.user_data_dir,
         tab: selected_tab(cli.tab, cli.session)?,
     };
-    let json = cli.json;
+    run_chromium_command(cli.command, &browser, cli.json).await
+}
 
-    match cli.command {
-        Command::BrokerUnlock {
-            broker: broker_args,
-        } => run_broker_unlock(&browser, broker_args).await,
-        Command::BrokerFill {
-            broker: broker_args,
-        } => run_broker_fill(&browser, broker_args).await,
-        Command::Open { url } => commands::cmd_open(&browser, url, json).await,
-        Command::Back => commands::cmd_simple_page(&browser, "Page.goBack", "Back").await,
-        Command::Forward => commands::cmd_simple_page(&browser, "Page.goForward", "Forward").await,
-        Command::Reload => commands::cmd_simple_page(&browser, "Page.reload", "Reloaded").await,
-        Command::Close => commands::cmd_simple_page(&browser, "Page.close", "Closed").await,
-        Command::Click { selector } => commands::cmd_click(&browser, &selector).await,
-        Command::Type { selector, text } => commands::cmd_type(&browser, &selector, &text).await,
-        Command::Fill { selector, text } => commands::cmd_fill(&browser, &selector, &text).await,
-        Command::Attach { selector, files } => {
-            commands::cmd_attach(&browser, &selector, &files).await
-        }
-        Command::Press { key } => commands::cmd_press(&browser, &key).await,
-        Command::Screenshot { path, full } => commands::cmd_screenshot(&browser, &path, full).await,
-        Command::Eval { script } => commands::cmd_eval(&browser, &script, json).await,
-        Command::Get { what } => commands::cmd_get(&browser, &what, json).await,
-        Command::Tabs { action } => commands::cmd_tabs(&browser, &action, json).await,
-        Command::Wait { target, url, load } => {
-            commands::cmd_wait(&browser, target, url, load).await
-        }
+async fn run_chromium_command(
+    command: Command,
+    browser: &cdp::BrowserConfig,
+    json: bool,
+) -> Result<()> {
+    match command {
+        Command::BrokerUnlock { broker } => run_broker_unlock(browser, broker).await,
+        Command::BrokerFill { broker } => run_broker_fill(browser, broker).await,
+        command => run_chromium_page_command(command, browser, json).await,
+    }
+}
+
+async fn run_chromium_page_command(
+    command: Command,
+    browser: &cdp::BrowserConfig,
+    json: bool,
+) -> Result<()> {
+    match command {
+        Command::Tabs { action } => commands::cmd_tabs(browser, &action, json).await,
         Command::Snapshot {
             interactive,
             compact,
@@ -365,8 +359,40 @@ async fn main() -> Result<()> {
                 full,
                 mini,
             };
-            commands::cmd_snapshot(&browser, options).await
+            commands::cmd_snapshot(browser, options).await
         }
-        Command::Runtime { action } => runtime::cmd_runtime(&browser, &action, json).await,
+        Command::Runtime { action } => runtime::cmd_runtime(browser, &action, json).await,
+        command => run_basic_page_command(command, browser, json).await,
+    }
+}
+
+async fn run_basic_page_command(
+    command: Command,
+    browser: &cdp::BrowserConfig,
+    json: bool,
+) -> Result<()> {
+    match command {
+        Command::Open { url } => commands::cmd_open(browser, url, json).await,
+        Command::Back => commands::cmd_simple_page(browser, "Page.goBack", "Back").await,
+        Command::Forward => commands::cmd_simple_page(browser, "Page.goForward", "Forward").await,
+        Command::Reload => commands::cmd_simple_page(browser, "Page.reload", "Reloaded").await,
+        Command::Close => commands::cmd_simple_page(browser, "Page.close", "Closed").await,
+        Command::Click { selector } => commands::cmd_click(browser, &selector).await,
+        Command::Type { selector, text } => commands::cmd_type(browser, &selector, &text).await,
+        Command::Fill { selector, text } => commands::cmd_fill(browser, &selector, &text).await,
+        Command::Attach { selector, files } => {
+            commands::cmd_attach(browser, &selector, &files).await
+        }
+        Command::Press { key } => commands::cmd_press(browser, &key).await,
+        Command::Screenshot { path, full } => commands::cmd_screenshot(browser, &path, full).await,
+        Command::Eval { script } => commands::cmd_eval(browser, &script, json).await,
+        Command::Get { what } => commands::cmd_get(browser, &what, json).await,
+        Command::Wait { target, url, load } => commands::cmd_wait(browser, target, url, load).await,
+        Command::BrokerUnlock { .. } | Command::BrokerFill { .. } => {
+            bail!("Broker commands must use the Chromium command dispatcher")
+        }
+        Command::Tabs { .. } | Command::Snapshot { .. } | Command::Runtime { .. } => {
+            bail!("This command must use the Chromium page dispatcher")
+        }
     }
 }
