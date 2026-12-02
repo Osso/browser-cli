@@ -395,6 +395,7 @@ pub async fn run(
             bail!("This command is not supported for --browser wpe; no CDP fallback is available")
         }
     }
+    Ok(())
 }
 
 async fn send_text(driver: &Driver, selector: &str, text: &str, clear: bool) -> Result<()> {
