@@ -34,6 +34,10 @@ impl Driver {
             .send()
             .await
             .context("WPE WebDriver request failed")?;
+        Self::decode_response(response).await
+    }
+
+    async fn decode_response(response: reqwest::Response) -> Result<Value> {
         let status = response.status();
         let value: Value = response
             .json()
@@ -196,7 +200,7 @@ async fn create_session(base: &str, binary: &Path) -> Result<String> {
     let response = reqwest::Client::new()
         .post(format!("{base}/session"))
         .json(&json!({
-            "capabilities": { "alwaysMatch": { "browserName": "wpe", "wpe:browserOptions": {
+            "capabilities": { "alwaysMatch": { "browserName": "Browser", "wpe:browserOptions": {
                 "binary": binary, "args": ["--automation"]
             }}}
         }))
@@ -317,85 +321,84 @@ pub async fn run(
     validate_command(&command)?;
     let session = require_session(session)?;
     let _lock = SessionLock::acquire(&session)?;
-    let is_open = matches!(command, Command::Open { .. });
-    let driver = connect(port, &session, tab.as_deref(), is_open).await?;
+    let driver = connect(
+        port,
+        &session,
+        tab.as_deref(),
+        matches!(command, Command::Open { .. }),
+    )
+    .await?;
+    dispatch(command, &driver, &session, json_output).await
+}
+
+async fn dispatch(
+    command: Command,
+    driver: &Driver,
+    session: &str,
+    json_output: bool,
+) -> Result<()> {
     match command {
-        Command::Open { url } => {
-            driver.navigate(&url).await?;
-            println!("Opened {url}");
-        }
-        Command::Close => {
-            driver
-                .request(
-                    reqwest::Method::DELETE,
-                    &format!("/session/{}", driver.session_id),
-                    None,
-                )
-                .await?;
-            std::fs::remove_file(session_store_path(&session)?)?;
-            println!("Closed WPE session '{session}'");
-        }
-        Command::Click { selector } => {
-            let id = driver.element(&selector).await?;
-            driver
-                .element_command(&id, "click", Some(json!({})))
-                .await?;
-            println!("Clicked {selector}");
-        }
-        Command::Type { selector, text } => send_text(&driver, &selector, &text, false).await?,
-        Command::Fill { selector, text } => send_text(&driver, &selector, &text, true).await?,
-        Command::Press { key } => {
-            let active = driver
-                .request(
-                    reqwest::Method::GET,
-                    &driver.session_path("element/active"),
-                    None,
-                )
-                .await?;
-            let id = active
-                .pointer("/value/element-6066-11e4-a52e-4f735466cecf")
-                .and_then(Value::as_str)
-                .context("WPE WebDriver returned no active element")?;
-            let key = w3c_key(&key);
-            driver
-                .element_command(id, "value", Some(json!({"text": key, "value": [key]})))
-                .await?;
-            println!("Pressed {key}");
-        }
-        Command::Get { what } => get(&driver, what, json_output).await?,
+        Command::Open { url } => open_url(driver, &url).await,
+        Command::Close => close_session(driver, session).await,
+        Command::Click { selector } => click_element(driver, &selector).await,
+        Command::Type { selector, text } => send_text(driver, &selector, &text, false).await,
+        Command::Fill { selector, text } => send_text(driver, &selector, &text, true).await,
+        Command::Press { key } => press_key(driver, &key).await,
+        Command::Get { what } => get(driver, what, json_output).await,
         Command::Wait {
             target: Some(target),
-            url: None,
-            load: None,
-        } => wait(&driver, &target).await?,
-        Command::Wait { .. } => bail!(
-            "WPE supports only selector or millisecond waits; URL and load-state waits are unsupported"
-        ),
-        Command::Snapshot {
-            interactive: true,
-            compact: false,
-            react: false,
-            depth: None,
-            filter: None,
-            full: false,
-            mini: false,
-        } => snapshot(&driver).await?,
-        Command::Snapshot { .. } => bail!(
-            "WPE snapshot supports only 'snapshot --interactive'; output is an interactive DOM label list, not an accessibility tree"
-        ),
-        Command::Back
-        | Command::Forward
-        | Command::Reload
-        | Command::Attach { .. }
-        | Command::Screenshot { .. }
-        | Command::Eval { .. }
-        | Command::Tabs { .. }
-        | Command::BrokerUnlock { .. }
-        | Command::BrokerFill { .. }
-        | Command::Runtime { .. } => {
-            bail!("This command is not supported for --browser wpe; no CDP fallback is available")
-        }
+            ..
+        } => wait(driver, &target).await,
+        Command::Snapshot { .. } => snapshot(driver).await,
+        _ => bail!("This command is not supported for --browser wpe; no CDP fallback is available"),
     }
+}
+
+async fn open_url(driver: &Driver, url: &str) -> Result<()> {
+    driver.navigate(url).await?;
+    println!("Opened {url}");
+    Ok(())
+}
+
+async fn close_session(driver: &Driver, session: &str) -> Result<()> {
+    driver
+        .request(
+            reqwest::Method::DELETE,
+            &format!("/session/{}", driver.session_id),
+            None,
+        )
+        .await?;
+    std::fs::remove_file(session_store_path(session)?)?;
+    println!("Closed WPE session '{session}'");
+    Ok(())
+}
+
+async fn click_element(driver: &Driver, selector: &str) -> Result<()> {
+    let id = driver.element(selector).await?;
+    driver
+        .element_command(&id, "click", Some(json!({})))
+        .await?;
+    println!("Clicked {selector}");
+    Ok(())
+}
+
+async fn press_key(driver: &Driver, key: &str) -> Result<()> {
+    let active = driver
+        .request(
+            reqwest::Method::GET,
+            &driver.session_path("element/active"),
+            None,
+        )
+        .await?;
+    let id = active
+        .pointer("/value/element-6066-11e4-a52e-4f735466cecf")
+        .and_then(Value::as_str)
+        .context("WPE WebDriver returned no active element")?;
+    let key = w3c_key(key);
+    driver
+        .element_command(id, "value", Some(json!({"text": key, "value": [key]})))
+        .await?;
+    println!("Pressed {key}");
     Ok(())
 }
 
@@ -585,7 +588,7 @@ mod tests {
             requests[0]
                 .1
                 .pointer("/capabilities/alwaysMatch/browserName"),
-            Some(&json!("wpe"))
+            Some(&json!("Browser"))
         );
         assert_eq!(
             requests[0]
