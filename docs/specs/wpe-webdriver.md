@@ -9,7 +9,7 @@
 - [x] Require a named `--session` or `BROWSER_CLI_SESSION`; keep each name bound to its own WebDriver session and serialize commands for that name.
 - [x] Require `--tab <handle>` when a named session has multiple window handles; reject handles outside that session.
 - [x] Support navigation, URL/title/text, CSS click/fill/type, active-element key press, selector/millisecond wait, interactive DOM label snapshot, and session close.
-- [x] Label snapshot output as an interactive DOM label list, not a full accessibility tree.
+- [x] Label snapshot output as an interactive DOM label list, not a full accessibility tree; `--compact` uses compact JSON formatting.
 - [x] Return explicit unsupported-command errors without CDP fallback.
 - [x] Exercise W3C session capabilities, navigation, native element actions, and explicit window selection with a simulated loopback driver.
 - [x] Verify separate named-session files, driver-port binding, and blocking lock acquisition for competing commands.
@@ -26,7 +26,7 @@
 
 ## Tests asserting this spec
 
-- `src/wpe.rs` — loopback HTTP fixtures check session capabilities, navigation, fill/type/click/press endpoints, and window selection; local tests check session-file separation, driver-port binding, command locking, and wrong-handle rejection.
+- `src/wpe.rs` — loopback HTTP fixtures check session capabilities, navigation, fill/type/click/press endpoints, and window selection; local tests check session-file separation, driver-port binding, command locking, wrong-handle rejection, and compact snapshot serialization.
 - `tests/cli.rs` — command-process tests check explicit WPE port selection and unsupported-command failure before driver connection.
 
 ## Known gaps (current cycle)

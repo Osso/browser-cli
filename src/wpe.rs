@@ -1,7 +1,7 @@
-use anyhow::{bail, Context, Result};
-use serde_json::{json, Value};
+use anyhow::{Context, Result, bail};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use tokio::time::{sleep, Duration, Instant};
+use tokio::time::{Duration, Instant, sleep};
 
 use crate::{Command, GetCommand};
 
@@ -376,7 +376,7 @@ async fn dispatch(
             target: Some(target),
             ..
         } => wait(driver, &target).await,
-        Command::Snapshot { .. } => snapshot(driver).await,
+        Command::Snapshot { compact, .. } => snapshot(driver, compact).await,
         _ => bail!("This command is not supported for --browser wpe; no CDP fallback is available"),
     }
 }
@@ -474,7 +474,13 @@ async fn get(driver: &Driver, what: GetCommand, json_output: bool) -> Result<()>
             let id = driver
                 .element(selector.as_deref().unwrap_or("body"))
                 .await?;
-            let v = driver.request(reqwest::Method::GET, &driver.session_path(&format!("element/{id}/text")), None).await?;
+            let v = driver
+                .request(
+                    reqwest::Method::GET,
+                    &driver.session_path(&format!("element/{id}/text")),
+                    None,
+                )
+                .await?;
             print_value("text", v, json_output);
         }
         _ => bail!(
@@ -512,7 +518,7 @@ async fn wait(driver: &Driver, target: &str) -> Result<()> {
     }
 }
 
-async fn snapshot(driver: &Driver) -> Result<()> {
+async fn snapshot(driver: &Driver, compact: bool) -> Result<()> {
     let script = r#"return Array.from(document.querySelectorAll('a,button,input,select,textarea,summary,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="combobox"],[role="menuitem"],[tabindex]:not([tabindex="-1"])')).filter(e=>!e.disabled&&e.getClientRects().length>0).map((e,i)=>({index:i,tag:e.tagName.toLowerCase(),role:e.getAttribute('role')||'',label:e.getAttribute('aria-label')||e.innerText||e.getAttribute('placeholder')||e.getAttribute('name')||'',type:e.getAttribute('type')||''}));"#;
     let result = driver
         .request(
@@ -521,11 +527,18 @@ async fn snapshot(driver: &Driver) -> Result<()> {
             Some(json!({"script": script, "args": []})),
         )
         .await?;
-    println!(
-        "Interactive DOM labels (not a full accessibility tree):\n{}",
-        serde_json::to_string_pretty(result.get("value").unwrap_or(&Value::Null))?
-    );
+    let labels = result.get("value").unwrap_or(&Value::Null);
+    let output = format_snapshot_labels(labels, compact)?;
+    println!("Interactive DOM labels (not a full accessibility tree):\n{output}");
     Ok(())
+}
+
+fn format_snapshot_labels(labels: &Value, compact: bool) -> Result<String> {
+    if compact {
+        Ok(serde_json::to_string(labels)?)
+    } else {
+        Ok(serde_json::to_string_pretty(labels)?)
+    }
 }
 
 #[cfg(test)]
@@ -710,6 +723,20 @@ mod tests {
     }
 
     #[test]
+    fn compact_snapshot_serialization_omits_pretty_whitespace() {
+        let labels = json!([{"label":"Save"}]);
+        assert_eq!(
+            format_snapshot_labels(&labels, true).unwrap(),
+            r#"[{"label":"Save"}]"#
+        );
+        assert!(
+            format_snapshot_labels(&labels, false)
+                .unwrap()
+                .contains('\n')
+        );
+    }
+
+    #[test]
     fn named_session_refuses_a_different_driver_port() {
         let record = r#"{"port":4444,"session_id":"wpe-1"}"#;
         assert_eq!(
@@ -717,9 +744,11 @@ mod tests {
             "wpe-1"
         );
         let error = validate_session_record(record, 4445, "research").unwrap_err();
-        assert!(error
-            .to_string()
-            .contains("refusing to use it on port 4445"));
+        assert!(
+            error
+                .to_string()
+                .contains("refusing to use it on port 4445")
+        );
     }
 
     #[tokio::test]

@@ -73,7 +73,7 @@ Select WPE explicitly. WPE requires a local W3C WebDriver port, a release browse
 export BROWSER_CLI_WPE_BINARY=/absolute/path/to/wpe-browser
 browser-cli --browser wpe --port 4444 --session research open https://example.com
 browser-cli --browser wpe --port 4444 --session research get title
-browser-cli --browser wpe --port 4444 --session research snapshot --interactive
+browser-cli --browser wpe --port 4444 --session research snapshot --interactive --compact
 browser-cli --browser wpe --port 4444 --session research close
 ```
 
