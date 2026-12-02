@@ -71,29 +71,36 @@ pub async fn run(
         } => list_tabs(tab.as_deref(), session.as_deref(), json).await,
         Command::Tabs {
             action: TabsCommand::Switch { index },
-        } => {
-            let session =
-                session.context("--browser shared tabs switch requires --session <key>")?;
-            switch_session(&session, index).await
-        }
+        } => switch_shared_session(session, index).await,
         Command::Tabs { .. } => {
             bail!("Only tabs list and tabs switch are supported by --browser shared")
         }
-        command => {
-            let (tab_id, instance) = resolve_tab(tab, session).await?;
-            let (name, argument) = command_request(command)?;
-            let result = send(tab_id, name, &argument, instance.as_deref()).await?;
-            if matches!(name, "fill" | "type") {
-                println!("✓ {name}");
-            } else {
-                let text = result
-                    .as_str()
-                    .context("Shared browser response result is not text")?;
-                println!("{text}");
-            }
-            Ok(())
-        }
+        command => run_page_command(command, tab, session).await,
     }
+}
+
+async fn switch_shared_session(session: Option<String>, index: usize) -> Result<()> {
+    let session = session.context("--browser shared tabs switch requires --session <key>")?;
+    switch_session(&session, index).await
+}
+
+async fn run_page_command(
+    command: Command,
+    tab: Option<String>,
+    session: Option<String>,
+) -> Result<()> {
+    let (tab_id, instance) = resolve_tab(tab, session).await?;
+    let (name, argument) = command_request(command)?;
+    let result = send(tab_id, name, &argument, instance.as_deref()).await?;
+    if matches!(name, "fill" | "type") {
+        println!("✓ {name}");
+    } else {
+        let text = result
+            .as_str()
+            .context("Shared browser response result is not text")?;
+        println!("{text}");
+    }
+    Ok(())
 }
 
 async fn list_tabs(tab: Option<&str>, session: Option<&str>, json: bool) -> Result<()> {
@@ -203,15 +210,7 @@ fn command_request(command: Command) -> Result<(&'static str, String)> {
             ("type", serde_json::json!([selector, text]).to_string())
         }
         Command::Press { key } => ("press", key),
-        Command::Get {
-            what: GetCommand::Url,
-        } => ("url", String::new()),
-        Command::Get {
-            what: GetCommand::Title,
-        } => ("title", String::new()),
-        Command::Get {
-            what: GetCommand::Text { selector },
-        } => ("text", selector.unwrap_or_default()),
+        Command::Get { what } => get_request(what)?,
         Command::Snapshot {
             interactive: true,
             compact: true,
@@ -224,6 +223,15 @@ fn command_request(command: Command) -> Result<(&'static str, String)> {
         _ => bail!("Command is not supported by --browser shared"),
     };
     Ok(request)
+}
+
+fn get_request(what: GetCommand) -> Result<(&'static str, String)> {
+    match what {
+        GetCommand::Url => Ok(("url", String::new())),
+        GetCommand::Title => Ok(("title", String::new())),
+        GetCommand::Text { selector } => Ok(("text", selector.unwrap_or_default())),
+        _ => bail!("Command is not supported by --browser shared"),
+    }
 }
 
 fn validate_open_url(value: &str) -> Result<()> {
