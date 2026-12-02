@@ -141,7 +141,7 @@ fn shared_list_returns_existing_cli_json_fields_without_a_selector() {
 }
 
 #[test]
-fn shared_session_switch_binds_tab_instance_for_later_page_commands() {
+fn shared_session_binding_sends_instance_and_rejects_stale_instance_after_restart() {
     let runtime =
         std::env::temp_dir().join(format!("browser-cli-shared-session-{}", std::process::id()));
     let socket_dir = runtime.join("browser");
@@ -170,6 +170,16 @@ fn shared_session_switch_binds_tab_instance_for_later_page_commands() {
         reader
             .into_inner()
             .write_all(b"{\"ok\":true,\"result\":\"https://b.example\"}\n")
+            .unwrap();
+        let (stream, _) = listener.accept().unwrap();
+        let mut reader = std::io::BufReader::new(stream);
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request["instance"], "daemon-1");
+        reader
+            .into_inner()
+            .write_all(b"{\"ok\":false,\"error\":\"stale daemon instance\"}\n")
             .unwrap();
     });
     let env = [
@@ -205,6 +215,15 @@ fn shared_session_switch_binds_tab_instance_for_later_page_commands() {
     assert_eq!(
         String::from_utf8(page.stdout).unwrap().trim(),
         "https://b.example"
+    );
+    let after_restart = browser_cli(
+        &["--browser", "shared", "--session", "agent", "get", "url"],
+        &env,
+    );
+    assert!(!after_restart.status.success());
+    assert_eq!(
+        String::from_utf8(after_restart.stderr).unwrap().trim(),
+        "Error: Shared browser command failed"
     );
     server.join().unwrap();
     std::fs::remove_dir_all(runtime).unwrap();
