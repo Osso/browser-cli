@@ -104,14 +104,14 @@ fn shared_list_returns_existing_cli_json_fields_without_a_selector() {
         assert_eq!(request["command"], "list");
         assert_eq!(request["argument"], "");
         let mut stream = reader.into_inner();
-        stream.write_all(b"{\"ok\":true,\"result\":[{\"id\":9,\"title\":\"Example\",\"url\":\"https://example.com\",\"loaded\":true,\"instance\":\"daemon-1\"}]}\n").unwrap();
+        stream.write_all(b"{\"ok\":true,\"result\":\"[{\\\"id\\\":9,\\\"title\\\":\\\"Example\\\",\\\"url\\\":\\\"https://example.com\\\",\\\"loaded\\\":true,\\\"instance\\\":\\\"daemon-1\\\"}]\"}\n").unwrap();
         let (stream, _) = listener.accept().unwrap();
         let mut reader = std::io::BufReader::new(stream);
         line.clear();
         reader.read_line(&mut line).unwrap();
         let request: serde_json::Value = serde_json::from_str(&line).unwrap();
         assert_eq!(request["command"], "list");
-        reader.into_inner().write_all(b"{\"ok\":true,\"result\":[{\"id\":9,\"title\":\"Example\",\"url\":\"https://example.com\",\"loaded\":true,\"instance\":\"daemon-1\"}]}\n").unwrap();
+        reader.into_inner().write_all(b"{\"ok\":true,\"result\":\"[{\\\"id\\\":9,\\\"title\\\":\\\"Example\\\",\\\"url\\\":\\\"https://example.com\\\",\\\"loaded\\\":true,\\\"instance\\\":\\\"daemon-1\\\"}]\"}\n").unwrap();
     });
     let output = browser_cli(
         &["--browser", "shared", "--json", "tabs", "list"],
@@ -158,7 +158,7 @@ fn shared_session_binding_sends_instance_and_rejects_stale_instance_after_restar
         assert_eq!(request["tab"], 0);
         assert_eq!(request["command"], "list");
         let mut stream = reader.into_inner();
-        stream.write_all(b"{\"ok\":true,\"result\":[{\"id\":7,\"title\":\"A\",\"url\":\"https://a.example\",\"loaded\":true,\"instance\":\"daemon-1\"},{\"id\":9,\"title\":\"B\",\"url\":\"https://b.example\",\"loaded\":true,\"instance\":\"daemon-1\"}]}\n").unwrap();
+        stream.write_all(b"{\"ok\":true,\"result\":\"[{\\\"id\\\":7,\\\"title\\\":\\\"A\\\",\\\"url\\\":\\\"https://a.example\\\",\\\"loaded\\\":true,\\\"instance\\\":\\\"daemon-1\\\"},{\\\"id\\\":9,\\\"title\\\":\\\"B\\\",\\\"url\\\":\\\"https://b.example\\\",\\\"loaded\\\":true,\\\"instance\\\":\\\"daemon-1\\\"}]\"}\n").unwrap();
         let (stream, _) = listener.accept().unwrap();
         let mut reader = std::io::BufReader::new(stream);
         line.clear();

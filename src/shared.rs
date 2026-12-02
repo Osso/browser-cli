@@ -1,9 +1,9 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
-use tokio::time::{timeout, Duration};
+use tokio::time::{Duration, timeout};
 
 use crate::{Command, GetCommand, TabsCommand};
 
@@ -334,10 +334,11 @@ mod tests {
             assert_eq!(request["tab"], 0);
             assert_eq!(request["command"], "list");
             assert_eq!(request["argument"], "");
-            stream.write_all(b"{\"ok\":true,\"result\":[{\"id\":9,\"title\":\"T\",\"url\":\"https://example.com\",\"loaded\":true,\"instance\":\"i1\"}]}\n").await.unwrap();
+            stream.write_all(b"{\"ok\":true,\"result\":\"[{\\\"id\\\":9,\\\"title\\\":\\\"T\\\",\\\"url\\\":\\\"https://example.com\\\",\\\"loaded\\\":true,\\\"instance\\\":\\\"i1\\\"}]\"}\n").await.unwrap();
         });
         let result = send_to_socket(&socket, 0, "list", "", None).await.unwrap();
-        assert_eq!(result[0]["id"], 9);
+        let tabs: Value = serde_json::from_str(result.as_str().unwrap()).unwrap();
+        assert_eq!(tabs[0]["id"], 9);
         server.await.unwrap();
         std::fs::remove_dir_all(directory).unwrap();
     }
@@ -404,17 +405,23 @@ mod tests {
 
     #[test]
     fn runtime_directory_must_be_absolute() {
-        assert!(socket_path(None)
-            .unwrap_err()
-            .to_string()
-            .contains("XDG_RUNTIME_DIR is required"));
-        assert!(socket_path(Some("relative".into()))
-            .unwrap_err()
-            .to_string()
-            .contains("absolute path"));
-        assert!(socket_path(Some("/run/user/1000".into()))
-            .unwrap()
-            .ends_with(SOCKET_RELATIVE_PATH));
+        assert!(
+            socket_path(None)
+                .unwrap_err()
+                .to_string()
+                .contains("XDG_RUNTIME_DIR is required")
+        );
+        assert!(
+            socket_path(Some("relative".into()))
+                .unwrap_err()
+                .to_string()
+                .contains("absolute path")
+        );
+        assert!(
+            socket_path(Some("/run/user/1000".into()))
+                .unwrap()
+                .ends_with(SOCKET_RELATIVE_PATH)
+        );
     }
 
     #[test]
