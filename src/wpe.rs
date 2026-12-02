@@ -1,7 +1,7 @@
-use anyhow::{Context, Result, bail};
-use serde_json::{Value, json};
+use anyhow::{bail, Context, Result};
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use tokio::time::{Duration, Instant, sleep};
+use tokio::time::{sleep, Duration, Instant};
 
 use crate::{Command, GetCommand};
 
@@ -474,7 +474,7 @@ async fn get(driver: &Driver, what: GetCommand, json_output: bool) -> Result<()>
             let id = driver
                 .element(selector.as_deref().unwrap_or("body"))
                 .await?;
-            let v = driver.element_command(&id, "text", None).await?;
+            let v = driver.request(reqwest::Method::GET, &driver.session_path(&format!("element/{id}/text")), None).await?;
             print_value("text", v, json_output);
         }
         _ => bail!(
@@ -717,11 +717,9 @@ mod tests {
             "wpe-1"
         );
         let error = validate_session_record(record, 4445, "research").unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("refusing to use it on port 4445")
-        );
+        assert!(error
+            .to_string()
+            .contains("refusing to use it on port 4445"));
     }
 
     #[tokio::test]
