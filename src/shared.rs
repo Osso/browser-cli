@@ -1,9 +1,9 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
-use tokio::time::{Duration, timeout};
+use tokio::time::{timeout, Duration};
 
 use crate::{Command, GetCommand, TabsCommand};
 
@@ -132,7 +132,11 @@ async fn list_tabs(tab: Option<&str>, session: Option<&str>, json: bool) -> Resu
 
 async fn request_tabs() -> Result<Vec<SharedTab>> {
     let value = send(0, "list", "", None).await?;
-    serde_json::from_value(value).context("Shared browser list result is not a tab array")
+    let rows = value
+        .as_str()
+        .context("Shared browser returned an invalid list response")?;
+    serde_json::from_str(rows)
+        .map_err(|_| anyhow::anyhow!("Shared browser returned an invalid tab list"))
 }
 
 async fn switch_session(session: &str, index: usize) -> Result<()> {
@@ -400,23 +404,17 @@ mod tests {
 
     #[test]
     fn runtime_directory_must_be_absolute() {
-        assert!(
-            socket_path(None)
-                .unwrap_err()
-                .to_string()
-                .contains("XDG_RUNTIME_DIR is required")
-        );
-        assert!(
-            socket_path(Some("relative".into()))
-                .unwrap_err()
-                .to_string()
-                .contains("absolute path")
-        );
-        assert!(
-            socket_path(Some("/run/user/1000".into()))
-                .unwrap()
-                .ends_with(SOCKET_RELATIVE_PATH)
-        );
+        assert!(socket_path(None)
+            .unwrap_err()
+            .to_string()
+            .contains("XDG_RUNTIME_DIR is required"));
+        assert!(socket_path(Some("relative".into()))
+            .unwrap_err()
+            .to_string()
+            .contains("absolute path"));
+        assert!(socket_path(Some("/run/user/1000".into()))
+            .unwrap()
+            .ends_with(SOCKET_RELATIVE_PATH));
     }
 
     #[test]
