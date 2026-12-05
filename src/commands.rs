@@ -172,7 +172,23 @@ async fn set_file_input_files(
     selector: &str,
     files: &[String],
 ) -> Result<()> {
-    let files = files
+    let files = resolve_upload_paths(files)?;
+    let node_id = find_file_input_node_id(cdp, selector).await?;
+
+    cdp.send(
+        "DOM.setFileInputFiles",
+        serde_json::json!({
+            "nodeId": node_id,
+            "files": files,
+        }),
+    )
+    .await?;
+
+    dispatch_file_change_events(cdp, selector).await
+}
+
+fn resolve_upload_paths(files: &[String]) -> Result<Vec<String>> {
+    files
         .iter()
         .map(|file| {
             let path = PathBuf::from(file);
@@ -183,8 +199,10 @@ async fn set_file_input_files(
                 .with_context(|| format!("Failed to resolve file path: {}", file))
                 .map(|path| path.to_string_lossy().into_owned())
         })
-        .collect::<Result<Vec<_>>>()?;
+        .collect()
+}
 
+async fn find_file_input_node_id(cdp: &mut CdpConnection, selector: &str) -> Result<i64> {
     let document = cdp
         .send("DOM.getDocument", serde_json::json!({ "depth": 0 }))
         .await?;
@@ -202,21 +220,13 @@ async fn set_file_input_files(
             }),
         )
         .await?;
-    let node_id = node
-        .get("nodeId")
+    node.get("nodeId")
         .and_then(|node_id| node_id.as_i64())
         .filter(|node_id| *node_id != 0)
-        .context("Element not found")?;
+        .context("Element not found")
+}
 
-    cdp.send(
-        "DOM.setFileInputFiles",
-        serde_json::json!({
-            "nodeId": node_id,
-            "files": files,
-        }),
-    )
-    .await?;
-
+async fn dispatch_file_change_events(cdp: &mut CdpConnection, selector: &str) -> Result<()> {
     let event_script = format!(
         r#"(() => {{
             const el = document.querySelector({});
