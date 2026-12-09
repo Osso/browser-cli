@@ -1,27 +1,31 @@
 (() => {
     const rootIds = ['root', 'app', '__next', 'main', '__nuxt'];
-    let fiberRoot = null;
 
-    for (const id of rootIds) {
-      const el = document.getElementById(id);
-      if (!el) continue;
+    function fiberOf(el) {
       const key = Object.keys(el).find(k => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
-      if (key) { fiberRoot = el[key]; break; }
+      return key ? el[key] : null;
     }
 
-    if (!fiberRoot) {
-      const walk = (el) => {
-        const key = Object.keys(el).find(k => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
-        if (key) return el[key];
-        for (const child of el.children) {
-          const found = walk(child);
-          if (found) return found;
-        }
-        return null;
-      };
-      fiberRoot = walk(document.body);
+    function findFiberInTree(el) {
+      const own = fiberOf(el);
+      if (own) return own;
+      for (const child of el.children) {
+        const found = findFiberInTree(child);
+        if (found) return found;
+      }
+      return null;
     }
 
+    function findFiberRoot() {
+      for (const id of rootIds) {
+        const el = document.getElementById(id);
+        const fiber = el && fiberOf(el);
+        if (fiber) return fiber;
+      }
+      return findFiberInTree(document.body);
+    }
+
+    const fiberRoot = findFiberRoot();
     if (!fiberRoot) return { found: false, tree: [], allMinified: false };
 
     let root = fiberRoot;
@@ -92,56 +96,66 @@
       return name && name.length <= 2 && /^[a-z]/.test(name);
     }
 
+    function truncate(text, max) {
+      return text.length > max ? text.slice(0, max) + '...' : text;
+    }
+
+    function isPrimitiveOrNull(v) {
+      return typeof v !== 'object' || v === null;
+    }
+
+    function summarizeArray(val) {
+      if (val.length === 0) return '[]';
+      if (val.length <= 3 && val.every(isPrimitiveOrNull)) return JSON.stringify(val);
+      return '[' + val.length + ']';
+    }
+
+    function summarizeEntry(k, v, depth) {
+      if (typeof v === 'string') return k + ': "' + truncate(v, 30) + '"';
+      if (typeof v === 'number' || typeof v === 'boolean') return k + ': ' + v;
+      if (v === null) return k + ': null';
+      if (Array.isArray(v)) return k + ': [' + v.length + ']';
+      if (typeof v === 'object') return k + ': ' + summarizeValue(v, depth + 1);
+      return k + ': ...';
+    }
+
+    function summarizeObject(val, depth) {
+      const keys = Object.keys(val);
+      if (keys.length === 0) return '{}';
+      const parts = keys.slice(0, 5).map(k => summarizeEntry(k, val[k], depth));
+      const more = keys.length > 5 ? ', +' + (keys.length - 5) : '';
+      return '{' + parts.join(', ') + more + '}';
+    }
+
     function summarizeValue(val, depth) {
       depth = depth || 0;
       if (depth > 1) return '{...}';
-      if (Array.isArray(val)) {
-        if (val.length === 0) return '[]';
-        if (val.length <= 3 && val.every(function(v) { return typeof v !== 'object' || v === null; })) {
-          return JSON.stringify(val);
-        }
-        return '[' + val.length + ']';
-      }
-      if (val && typeof val === 'object') {
-        var keys = Object.keys(val);
-        if (keys.length === 0) return '{}';
-        var parts = [];
-        for (var i = 0; i < Math.min(keys.length, 5); i++) {
-          var k = keys[i];
-          var v = val[k];
-          if (typeof v === 'string') parts.push(k + ': "' + (v.length > 30 ? v.slice(0, 30) + '...' : v) + '"');
-          else if (typeof v === 'number' || typeof v === 'boolean') parts.push(k + ': ' + v);
-          else if (v === null) parts.push(k + ': null');
-          else if (Array.isArray(v)) parts.push(k + ': [' + v.length + ']');
-          else if (typeof v === 'object') parts.push(k + ': ' + summarizeValue(v, depth + 1));
-          else parts.push(k + ': ...');
-        }
-        var s = '{' + parts.join(', ');
-        if (keys.length > 5) s += ', +' + (keys.length - 5);
-        return s + '}';
-      }
+      if (Array.isArray(val)) return summarizeArray(val);
+      if (val && typeof val === 'object') return summarizeObject(val, depth);
       return String(val);
     }
 
+    // Host elements hide events, styling and most data attributes.
+    function isHiddenHostProp(key) {
+      if (key.startsWith('on') || key.startsWith('data-sentry-')) return true;
+      if (key.startsWith('data-') && !key.startsWith('data-testid') && !key.startsWith('data-gc-')) return true;
+      return STYLING_PROPS.has(key);
+    }
+
+    function formatPropValue(value) {
+      if (typeof value === 'string') return truncate(value, 80);
+      if (typeof value === 'number' || typeof value === 'boolean' || value === null) return value;
+      return summarizeValue(value);
+    }
+
+    // React components keep all non-function, non-children props.
     function filterProps(props, isHost) {
       if (!props) return {};
       const result = {};
       for (const [key, value] of Object.entries(props)) {
-        if (SKIP_PROPS.has(key)) continue;
-        if (typeof value === 'function') continue;
-        if (isHost) {
-          // Host elements: skip events, data attrs, styling
-          if (key.startsWith('on')) continue;
-          if (key.startsWith('data-sentry-')) continue;
-          if (key.startsWith('data-') && !key.startsWith('data-testid') && !key.startsWith('data-gc-')) continue;
-          if (STYLING_PROPS.has(key)) continue;
-        }
-        // React components: show all non-function, non-children props
-        if (typeof value === 'string') {
-          result[key] = value.length > 80 ? value.slice(0, 80) + '...' : value;
-        } else if (typeof value === 'number' || typeof value === 'boolean') result[key] = value;
-        else if (value === null) result[key] = null;
-        else if (value !== undefined) result[key] = summarizeValue(value);
+        if (SKIP_PROPS.has(key) || typeof value === 'function' || value === undefined) continue;
+        if (isHost && isHiddenHostProp(key)) continue;
+        result[key] = formatPropValue(value);
       }
       return result;
     }
