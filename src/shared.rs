@@ -294,8 +294,17 @@ async fn send_to_socket(
     if request.len() + 1 > MAX_REQUEST_BYTES {
         bail!("Shared browser request exceeds the message size limit");
     }
+    write_request(&mut stream, &request).await?;
+    let response = read_bounded_line(&mut stream).await?;
+    let response: Response = serde_json::from_slice(&response)
+        .map_err(|_| anyhow::anyhow!("Shared browser returned invalid JSON"))?;
+    response_result(command, response)
+}
+
+/// Writes one newline-terminated request and closes the write side.
+async fn write_request(stream: &mut UnixStream, request: &[u8]) -> Result<()> {
     stream
-        .write_all(&request)
+        .write_all(request)
         .await
         .context("Failed to write shared browser request")?;
     stream
@@ -305,10 +314,10 @@ async fn send_to_socket(
     stream
         .shutdown()
         .await
-        .context("Failed to close shared browser request")?;
-    let response = read_bounded_line(&mut stream).await?;
-    let response: Response = serde_json::from_slice(&response)
-        .map_err(|_| anyhow::anyhow!("Shared browser returned invalid JSON"))?;
+        .context("Failed to close shared browser request")
+}
+
+fn response_result(command: &str, response: Response) -> Result<serde_json::Value> {
     if response.ok {
         return response
             .result

@@ -535,57 +535,74 @@ mod tests {
     use tokio::time::{Duration, timeout};
     use tokio_tungstenite::{accept_async, tungstenite::Message};
 
+    /// CDP fixture: answers a non-awaiting evaluate with a pending Promise, and
+    /// an awaiting one with `response` once the client releases it.
+    async fn serve_selector_wait(
+        listener: TcpListener,
+        response: Value,
+        request_seen: oneshot::Sender<()>,
+        response_released: oneshot::Receiver<()>,
+    ) {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut ws = accept_async(stream).await.unwrap();
+        let request = ws.next().await.unwrap().unwrap();
+        let request: Value = serde_json::from_str(request.to_text().unwrap()).unwrap();
+        assert_eq!(request["method"], "Runtime.evaluate");
+        let awaits_promise = request["params"]["awaitPromise"] == true;
+        request_seen.send(()).unwrap();
+        if !awaits_promise {
+            ws.send(Message::Text(
+                json!({"id": request["id"], "result": {"result": {
+                    "type": "object", "className": "Promise", "description": "Promise"
+                }}})
+                .to_string(),
+            ))
+            .await
+            .unwrap();
+        }
+        response_released.await.unwrap();
+        if awaits_promise {
+            let mut response = response;
+            response["id"] = request["id"].clone();
+            ws.send(Message::Text(response.to_string())).await.unwrap();
+        }
+    }
+
+    /// Runs the production wait; reports whether it finished before the
+    /// fixture released its response, and its result.
+    async fn run_selector_wait(
+        address: std::net::SocketAddr,
+        request_received: oneshot::Receiver<()>,
+        release_response: oneshot::Sender<()>,
+    ) -> (bool, Result<()>) {
+        let mut cdp = CdpConnection::connect(&format!("ws://{address}"))
+            .await
+            .unwrap();
+        let wait = wait_for_selector(&mut cdp, "#delayed");
+        tokio::pin!(wait);
+        let pending_check = async {
+            request_received.await.unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        // Poll the production wait while the fixture receives its request.
+        let early = tokio::select! {
+            result = &mut wait => Some(result),
+            () = pending_check => None,
+        };
+        release_response.send(()).unwrap();
+        match early {
+            Some(result) => (true, result),
+            None => (false, wait.await),
+        }
+    }
+
     async fn selector_wait_response(response: Value) -> (bool, Result<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let (request_seen, request_received) = oneshot::channel();
         let (release_response, response_released) = oneshot::channel();
-        let server = async {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut ws = accept_async(stream).await.unwrap();
-            let request = ws.next().await.unwrap().unwrap();
-            let request: Value = serde_json::from_str(request.to_text().unwrap()).unwrap();
-            assert_eq!(request["method"], "Runtime.evaluate");
-            let awaits_promise = request["params"]["awaitPromise"] == true;
-            request_seen.send(()).unwrap();
-            if !awaits_promise {
-                ws.send(Message::Text(
-                    json!({"id": request["id"], "result": {"result": {
-                        "type": "object", "className": "Promise", "description": "Promise"
-                    }}})
-                    .to_string(),
-                ))
-                .await
-                .unwrap();
-            }
-            response_released.await.unwrap();
-            if awaits_promise {
-                let mut response = response;
-                response["id"] = request["id"].clone();
-                ws.send(Message::Text(response.to_string())).await.unwrap();
-            }
-        };
-        let client = async {
-            let mut cdp = CdpConnection::connect(&format!("ws://{address}"))
-                .await
-                .unwrap();
-            let wait = wait_for_selector(&mut cdp, "#delayed");
-            tokio::pin!(wait);
-            let pending_check = async {
-                request_received.await.unwrap();
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            };
-            // Poll the production wait while the fixture receives its request.
-            let early = tokio::select! {
-                result = &mut wait => Some(result),
-                () = pending_check => None,
-            };
-            release_response.send(()).unwrap();
-            match early {
-                Some(result) => (true, result),
-                None => (false, wait.await),
-            }
-        };
+        let server = serve_selector_wait(listener, response, request_seen, response_released);
+        let client = run_selector_wait(address, request_received, release_response);
         let (_, result) = timeout(Duration::from_secs(5), async {
             tokio::join!(server, client)
         })
