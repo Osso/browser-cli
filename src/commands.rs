@@ -14,13 +14,32 @@ const WAIT_SELECTOR_SCRIPT_TEMPLATE: &str = r#"new Promise((resolve, reject) => 
     check();
 })"#;
 
-pub async fn cmd_open(config: &BrowserConfig, url: String, json: bool) -> Result<()> {
-    let url = if url.contains("://") {
-        url
+/// Schemes whose URLs have no `//`, so `open` must not prefix them with `https://`.
+const SCHEMES_WITHOUT_AUTHORITY: [&str; 6] = [
+    "about:",
+    "blob:",
+    "chrome:",
+    "data:",
+    "javascript:",
+    "view-source:",
+];
+
+/// The URL `open` navigates to: `input` itself when it names a scheme, otherwise `https://<input>`.
+pub fn open_target_url(input: &str) -> String {
+    let lowercase = input.to_ascii_lowercase();
+    let names_scheme = input.contains("://")
+        || SCHEMES_WITHOUT_AUTHORITY
+            .iter()
+            .any(|scheme| lowercase.starts_with(scheme));
+    if names_scheme {
+        input.to_string()
     } else {
-        format!("https://{}", url)
-    };
-    let mut cdp = cdp::open_url(config, &url).await?;
+        format!("https://{input}")
+    }
+}
+
+pub async fn cmd_open(config: &BrowserConfig, url: String, json: bool) -> Result<()> {
+    let mut cdp = cdp::open_url(config, &open_target_url(&url)).await?;
     tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
 
     let title = cdp.eval("document.title").await?;
@@ -528,6 +547,21 @@ async fn wait_for_selector(cdp: &mut CdpConnection, selector: &str) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_keeps_urls_that_name_a_scheme_and_prefixes_bare_hosts() {
+        let cases = [
+            ("about:blank", "about:blank"),
+            ("data:text/html,<p>hi</p>", "data:text/html,<p>hi</p>"),
+            ("chrome://version", "chrome://version"),
+            ("http://localhost:3000/a", "http://localhost:3000/a"),
+            ("example.com/path", "https://example.com/path"),
+            ("localhost:3000", "https://localhost:3000"),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(open_target_url(input), expected, "{input}");
+        }
+    }
     use futures::{SinkExt, StreamExt};
     use serde_json::{Value, json};
     use tokio::net::TcpListener;

@@ -4,6 +4,7 @@ use serde::Deserialize;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use tokio::time::{Duration, timeout};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::tab_target::{
@@ -25,6 +26,12 @@ pub struct TargetJson {
     #[serde(rename = "webSocketDebuggerUrl")]
     pub web_socket_debugger_url: Option<String>,
 }
+
+/// Longest wait for Chrome to answer one request. Chrome can leave a request
+/// unanswered forever (a tab that never commits a document, a screenshot of a
+/// page that never paints); page-side waits such as `wait <selector>` give up
+/// after 30s, so this bound only ends requests Chrome will never answer.
+const CDP_RESPONSE_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub struct CdpConnection {
     ws: tokio_tungstenite::WebSocketStream<
@@ -50,6 +57,17 @@ impl CdpConnection {
         let msg = serde_json::json!({ "id": id, "method": method, "params": params });
         self.ws.send(Message::Text(msg.to_string())).await?;
 
+        timeout(CDP_RESPONSE_TIMEOUT, self.response(id))
+            .await
+            .map_err(|_| {
+                anyhow!(
+                    "CDP {method} got no response within {}s",
+                    CDP_RESPONSE_TIMEOUT.as_secs()
+                )
+            })?
+    }
+
+    async fn response(&mut self, id: i32) -> Result<serde_json::Value> {
         while let Some(resp) = self.recv().await? {
             if resp.get("id") != Some(&serde_json::json!(id)) {
                 continue;

@@ -218,7 +218,7 @@ fn command_request(command: Command) -> Result<(&'static str, String)> {
         Command::EnpassFill { origin, username } => {
             ("enpass_fill", enpass_argument(&origin, &username)?)
         }
-        Command::Open { url } => ("open", normalize_open_url(&url)),
+        Command::Open { url } => ("open", crate::commands::open_target_url(&url)),
         Command::Click { selector } => ("click", selector),
         Command::Fill { selector, text } => {
             ("fill", serde_json::json!([selector, text]).to_string())
@@ -261,14 +261,6 @@ fn get_request(what: GetCommand) -> Result<(&'static str, String)> {
         GetCommand::Title => Ok(("title", String::new())),
         GetCommand::Text { selector } => Ok(("text", selector.unwrap_or_default())),
         _ => bail!("Command is not supported by --browser shared"),
-    }
-}
-
-fn normalize_open_url(value: &str) -> String {
-    if value.contains("://") {
-        value.to_string()
-    } else {
-        format!("https://{value}")
     }
 }
 

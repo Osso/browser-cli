@@ -183,6 +183,8 @@ browser-cli reload           # Reload page
 browser-cli close            # Close selected tab (aliases: quit, exit)
 ```
 
+`open` adds `https://` only when the URL names no scheme; `about:`, `data:`, `blob:`, `chrome:`, `javascript:` and `view-source:` URLs open as given. Chromium commands fail with `CDP <method> got no response within 60s` when Chrome never answers a request, instead of waiting forever.
+
 ### Interactions
 
 ```bash

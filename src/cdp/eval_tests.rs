@@ -117,3 +117,31 @@ async fn eval_preserves_successful_values_descriptions_and_undefined() {
         );
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn request_chrome_never_answers_fails_naming_the_method() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut ws = accept_async(stream).await.unwrap();
+        let request = ws.next().await.unwrap().unwrap();
+        // Hold the socket open without answering, as Chrome does for a page that never paints.
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        drop((ws, request));
+    });
+    let mut cdp = CdpConnection::connect(&format!("ws://{address}"))
+        .await
+        .unwrap();
+
+    let error = cdp
+        .send("Page.captureScreenshot", json!({"format": "jpeg"}))
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        "CDP Page.captureScreenshot got no response within 60s"
+    );
+    server.abort();
+}
