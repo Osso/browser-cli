@@ -81,11 +81,17 @@ The named session is an independent persistent WebDriver session. A WPE session 
 
 ## Shared browser daemon
 
-Use `--browser shared` to list and select tabs or send supported actions to the shared-browser daemon over the current user's Unix socket. `tabs list` needs no selector. Page commands need a numeric `--tab <id>` or a session binding created with `tabs switch`; session bindings are separate from Chromium's and include a daemon process instance to prevent stale bindings after restart. The backend requires an absolute `XDG_RUNTIME_DIR` and never falls back to Chromium or creates tabs.
+Use `--browser shared` to send commands to the shared-browser daemon over the current user's Unix socket. The backend requires an absolute `XDG_RUNTIME_DIR` and never falls back to Chromium.
+
+`tabs list` and `tabs new [URL]` need no selector. `tabs new` opens a blank tab if you omit the URL. It rejects `--tab`. With `--session KEY`, it binds the key to the new tab. `tabs close` is not supported.
+
+Page commands need a numeric `--tab <id>` or a session binding created with `tabs new` or `tabs switch`. Shared bindings are separate from Chromium's. They store `<id>:<instance>` to prevent stale selections after a daemon restart.
 
 ```bash
 browser-cli --browser shared tabs list
 browser-cli --browser shared --json tabs list
+browser-cli --browser shared --json tabs new https://example.com
+browser-cli --browser shared --session research tabs new
 browser-cli --browser shared --tab 9 get url
 browser-cli --browser shared --session research tabs switch 0
 browser-cli --browser shared --session research get url
@@ -99,9 +105,9 @@ browser-cli --browser shared --tab 9 press Enter
 browser-cli --browser shared --tab 9 snapshot --interactive --compact
 ```
 
-`open` adds `https://` to a host without a scheme and accepts explicit HTTP URLs. `--json get title` and `--json get url` return the same field objects as Chromium. Fill and type send `[selector,text]` as a JSON string and do not echo either value.
+`--json tabs new [URL]` returns one object with a numeric `id`, `title`, `url`, `loaded`, and `instance`. Both `tabs new` and `open` add `https://` to a host without a scheme and accept explicit HTTP URLs. `--json get title` and `--json get url` return the same field objects as Chromium. Fill and type send `[selector,text]` as a JSON string and do not echo either value.
 
-**Compatibility status:** The normal browser and installed CLI have been tested together for tab discovery, direct ID access, session switching, reading URL/title/text, and filling and clicking on a background page. `snapshot --interactive --compact` currently returns DOM control labels and selectors, not the standard accessibility snapshot. Tab creation/closure, capture, runtime inspection, file attachments, and Secrets Broker integration are not verified on this target. These are gaps relative to [the existing browser-cli commands](src/commands.rs), not a different command contract.
+**Compatibility status:** The normal browser and installed CLI have been tested together for tab discovery, direct ID access, session switching, reading URL/title/text, and filling and clicking on a background page. `snapshot --interactive --compact` currently returns DOM control labels and selectors, not the standard accessibility snapshot. Tab creation, capture, runtime inspection, file attachments, and Secrets Broker integration are not verified on this target. These are gaps relative to [the existing browser-cli commands](src/commands.rs), not a different command contract.
 
 ### Enpass login fill
 

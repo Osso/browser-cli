@@ -140,6 +140,144 @@ fn shared_list_returns_existing_cli_json_fields_without_a_selector() {
     std::fs::remove_dir_all(runtime).unwrap();
 }
 
+fn reply_to_shared_request(
+    listener: &UnixListener,
+    expected: serde_json::Value,
+    result: serde_json::Value,
+) {
+    let (stream, _) = listener.accept().unwrap();
+    let mut reader = std::io::BufReader::new(stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(request, expected);
+    let response = serde_json::json!({"ok": true, "result": result.to_string()});
+    writeln!(reader.into_inner(), "{response}").unwrap();
+}
+
+#[test]
+fn shared_tabs_new_sends_url_or_empty_argument_and_prints_the_created_tab() {
+    let (runtime, listener) = shared_runtime("new");
+    let env = [("XDG_RUNTIME_DIR", runtime.to_str().unwrap())];
+    let url = "https://example.com/path";
+    let row = serde_json::json!({"id":42,"title":"Example","url":url,"loaded":true,"instance":"daemon-1"});
+    let expected = row.clone();
+    let server = std::thread::spawn(move || {
+        reply_to_shared_request(
+            &listener,
+            serde_json::json!({"tab":0,"command":"new","argument":url}),
+            row,
+        );
+        reply_to_shared_request(
+            &listener,
+            serde_json::json!({"tab":0,"command":"new","argument":""}),
+            serde_json::json!({"id":43,"title":"","url":"about:blank","loaded":false,"instance":"daemon-1"}),
+        );
+    });
+    let opened = browser_cli(&["--browser", "shared", "--json", "tabs", "new", url], &env);
+    assert!(
+        opened.status.success(),
+        "{}",
+        String::from_utf8_lossy(&opened.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&opened.stdout).unwrap(),
+        expected
+    );
+    let blank = browser_cli(&["--browser", "shared", "tabs", "new"], &env);
+    assert!(
+        blank.status.success(),
+        "{}",
+        String::from_utf8_lossy(&blank.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(blank.stdout).unwrap(),
+        "✓ Opened tab [43]\n"
+    );
+    server.join().unwrap();
+    std::fs::remove_dir_all(runtime).unwrap();
+}
+
+#[test]
+fn shared_tabs_new_normalizes_hosts_and_binds_the_session() {
+    let (runtime, listener) = shared_runtime("new-session");
+    let env = [
+        ("XDG_RUNTIME_DIR", runtime.to_str().unwrap()),
+        ("XDG_STATE_HOME", runtime.to_str().unwrap()),
+    ];
+    let server = std::thread::spawn(move || {
+        let url = "https://example.com/path";
+        let tab =
+            serde_json::json!({"id":17,"title":"","url":url,"loaded":false,"instance":"daemon-2"});
+        reply_to_shared_request(
+            &listener,
+            serde_json::json!({"tab":0,"command":"new","argument":url}),
+            tab.clone(),
+        );
+        reply_to_shared_request(
+            &listener,
+            serde_json::json!({"tab":0,"command":"list","argument":""}),
+            serde_json::json!([tab]),
+        );
+    });
+    let opened = browser_cli(
+        &[
+            "--browser",
+            "shared",
+            "--session",
+            "work",
+            "tabs",
+            "new",
+            "example.com/path",
+        ],
+        &env,
+    );
+    assert!(
+        opened.status.success(),
+        "{}",
+        String::from_utf8_lossy(&opened.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(opened.stdout).unwrap(),
+        "✓ Opened tab [17] for session work\n"
+    );
+    let listed = browser_cli(
+        &[
+            "--browser",
+            "shared",
+            "--session",
+            "work",
+            "--json",
+            "tabs",
+            "list",
+        ],
+        &env,
+    );
+    assert!(
+        listed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    let rows: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(rows[0]["id"], "17");
+    assert_eq!(rows[0]["selected"], true);
+    server.join().unwrap();
+    std::fs::remove_dir_all(runtime).unwrap();
+}
+
+#[test]
+fn shared_tabs_new_rejects_tab_before_connecting() {
+    let output = browser_cli(
+        &["--browser", "shared", "--tab", "9", "tabs", "new"],
+        &[("XDG_RUNTIME_DIR", "relative")],
+    );
+    assert!(!output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap().trim(),
+        "Error: --tab cannot be used with tabs new"
+    );
+}
+
 #[test]
 fn shared_json_get_title_and_url_match_chromium_field_output() {
     let runtime =
@@ -365,9 +503,9 @@ fn shared_fill_and_type_send_json_pairs_without_echoing_text() {
     std::fs::remove_dir_all(runtime).unwrap();
 }
 
-fn enpass_runtime(name: &str) -> (std::path::PathBuf, UnixListener) {
+fn shared_runtime(name: &str) -> (std::path::PathBuf, UnixListener) {
     let runtime =
-        std::env::temp_dir().join(format!("browser-cli-enpass-{name}-{}", std::process::id()));
+        std::env::temp_dir().join(format!("browser-cli-shared-{name}-{}", std::process::id()));
     let socket_dir = runtime.join("browser");
     std::fs::create_dir_all(&socket_dir).unwrap();
     std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -388,7 +526,7 @@ fn enpass_call(
 
 #[test]
 fn enpass_fill_rejects_missing_targets_invalid_origins_and_other_backends() {
-    let (runtime, listener) = enpass_runtime("reject");
+    let (runtime, listener) = shared_runtime("enpass-reject");
     let env = [
         ("XDG_RUNTIME_DIR", runtime.to_str().unwrap()),
         ("XDG_STATE_HOME", runtime.to_str().unwrap()),
@@ -488,7 +626,7 @@ fn assert_enpass_request(
 
 #[test]
 fn enpass_fill_sends_exact_request_and_redacts_all_results() {
-    let (runtime, listener) = enpass_runtime("response");
+    let (runtime, listener) = shared_runtime("enpass-response");
     let env = [("XDG_RUNTIME_DIR", runtime.to_str().unwrap())];
     let origin = "https://example.test:8443";
     let account = "test\"account@example.test";
@@ -556,7 +694,7 @@ fn enpass_fill_sends_exact_request_and_redacts_all_results() {
 
 #[test]
 fn enpass_fill_uses_shared_session_binding_and_interactive_deadline() {
-    let (runtime, listener) = enpass_runtime("session");
+    let (runtime, listener) = shared_runtime("enpass-session");
     let state = runtime.join("state");
     let env = [
         ("XDG_RUNTIME_DIR", runtime.to_str().unwrap()),
@@ -571,8 +709,7 @@ fn enpass_fill_uses_shared_session_binding_and_interactive_deadline() {
         reader.read_line(&mut line).unwrap();
         let request: serde_json::Value = serde_json::from_str(&line).unwrap();
         assert_eq!(request["command"], "list");
-        let tabs =
-            serde_json::json!([{"id":9,"title":"Fixture","url":origin,"instance":"daemon-1"}]);
+        let tabs = serde_json::json!([{"id":9,"title":"Fixture","url":origin,"loaded":true,"instance":"daemon-1"}]);
         let response = serde_json::json!({"ok": true, "result": tabs.to_string()});
         writeln!(reader.into_inner(), "{response}").unwrap();
         let (stream, _) = listener.accept().unwrap();

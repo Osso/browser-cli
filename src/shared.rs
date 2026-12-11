@@ -34,6 +34,7 @@ struct SharedTab {
     id: u64,
     title: String,
     url: String,
+    loaded: bool,
     instance: String,
 }
 
@@ -77,10 +78,13 @@ pub async fn run(
             action: TabsCommand::List,
         } => list_tabs(tab.as_deref(), session.as_deref(), json).await,
         Command::Tabs {
+            action: TabsCommand::New { url },
+        } => new_tab(tab.as_deref(), session.as_deref(), url.as_deref(), json).await,
+        Command::Tabs {
             action: TabsCommand::Switch { index },
         } => switch_shared_session(session, index).await,
         Command::Tabs { .. } => {
-            bail!("Only tabs list and tabs switch are supported by --browser shared")
+            bail!("Only tabs list, tabs new and tabs switch are supported by --browser shared")
         }
         command => run_page_command(command, tab, session, json).await,
     }
@@ -163,12 +167,48 @@ async fn request_tabs() -> Result<Vec<SharedTab>> {
         .map_err(|_| anyhow::anyhow!("Shared browser returned an invalid tab list"))
 }
 
+async fn new_tab(
+    tab: Option<&str>,
+    session: Option<&str>,
+    url: Option<&str>,
+    json: bool,
+) -> Result<()> {
+    if tab.is_some() {
+        bail!("--tab cannot be used with tabs new");
+    }
+    let argument = url
+        .map(crate::commands::open_target_url)
+        .unwrap_or_default();
+    let result = send(0, "new", &argument, None).await?;
+    let row = result
+        .as_str()
+        .context("Shared browser returned an invalid new tab response")?;
+    let tab: SharedTab = serde_json::from_str(row)
+        .map_err(|_| anyhow::anyhow!("Shared browser returned an invalid new tab row"))?;
+    if let Some(key) = session {
+        bind_session(key, &tab)?;
+    }
+    if json {
+        println!("{}", serde_json::to_string(&tab)?);
+    } else {
+        let suffix = session
+            .map(|key| format!(" for session {key}"))
+            .unwrap_or_default();
+        println!("✓ Opened tab [{}]{suffix}", tab.id);
+    }
+    Ok(())
+}
+
 async fn switch_session(session: &str, index: usize) -> Result<()> {
     let tabs = request_tabs().await?;
     let tab = tabs.get(index).context("Tab index out of range")?;
-    session_store()?.bind(session, &format!("{}:{}", tab.id, tab.instance))?;
+    bind_session(session, tab)?;
     println!("✓ Session now uses tab {index}: {} [{}]", tab.title, tab.id);
     Ok(())
+}
+
+fn bind_session(session: &str, tab: &SharedTab) -> Result<()> {
+    session_store()?.bind(session, &format!("{}:{}", tab.id, tab.instance))
 }
 
 async fn resolve_tab(
