@@ -23,14 +23,20 @@ enum BrowserKind {
     Chromium,
     Wpe,
     Shared,
+    Agent,
 }
 
 #[derive(Parser)]
 #[command(name = "browser-cli")]
 #[command(about = "Browser automation via Chromium CDP, WPE WebDriver, or a shared browser daemon")]
 struct Cli {
-    /// Browser automation backend
-    #[arg(long, value_enum, default_value_t = BrowserKind::Chromium)]
+    /// Browser automation backend. Defaults to $BROWSER_CLI_BROWSER.
+    #[arg(
+        long,
+        value_enum,
+        env = "BROWSER_CLI_BROWSER",
+        default_value_t = BrowserKind::Chromium
+    )]
     browser: BrowserKind,
 
     /// Local browser driver port (CDP for Chromium; required for WPE)
@@ -301,6 +307,14 @@ async fn run_broker_fill(browser: &cdp::BrowserConfig, broker_args: BrokerArgs) 
     Ok(())
 }
 
+fn shared_backend(browser: BrowserKind) -> Option<shared::SharedBackend> {
+    match browser {
+        BrowserKind::Shared => Some(shared::SharedBackend::Shared),
+        BrowserKind::Agent => Some(shared::SharedBackend::Agent),
+        BrowserKind::Chromium | BrowserKind::Wpe => None,
+    }
+}
+
 /// Explicit flags replace the environment pair, so `--tab` works inside an agent session.
 fn selected_tab(
     tab: Option<String>,
@@ -319,7 +333,7 @@ fn selected_tab(
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     if matches!(cli.command, Command::EnpassFill { .. })
-        && !matches!(cli.browser, BrowserKind::Shared)
+        && !matches!(cli.browser, BrowserKind::Shared | BrowserKind::Agent)
     {
         bail!("enpass-fill requires --browser shared");
     }
@@ -330,13 +344,13 @@ async fn main() -> Result<()> {
         let port = cli.port.context("--port is required for --browser wpe")?;
         return wpe::run(cli.command, port, session, cli.tab, cli.json).await;
     }
-    if matches!(cli.browser, BrowserKind::Shared) {
+    if let Some(backend) = shared_backend(cli.browser) {
         let (tab, session) = match selected_tab(cli.tab, cli.session)? {
             Some(tab_target::TabSelector::Tab(tab)) => (Some(tab), None),
             Some(tab_target::TabSelector::Session(session)) => (None, Some(session)),
             None => (None, None),
         };
-        return shared::run(cli.command, tab, session, cli.json).await;
+        return shared::run(backend, cli.command, tab, session, cli.json).await;
     }
     let browser = cdp::BrowserConfig {
         port: cli.port.unwrap_or(DEFAULT_CDP_PORT),

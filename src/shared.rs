@@ -7,11 +7,43 @@ use tokio::time::{Duration, timeout};
 
 use crate::{Command, GetCommand, TabsCommand};
 
-const SOCKET_RELATIVE_PATH: &str = "browser/shared-tab.sock";
+const SHARED_SOCKET_RELATIVE_PATH: &str = "browser/shared-tab.sock";
+const AGENT_SOCKET_RELATIVE_PATH: &str = "browser-agent/shared-tab.sock";
+const SHARED_SESSION_STORE_DIR: &str = "browser-cli/shared-sessions";
+const AGENT_SESSION_STORE_DIR: &str = "browser-cli/agent-sessions";
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const ENPASS_FILL_TIMEOUT: Duration = Duration::from_secs(70);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SharedBackend {
+    Shared,
+    Agent,
+}
+
+impl SharedBackend {
+    fn socket_relative_path(self) -> &'static str {
+        match self {
+            Self::Shared => SHARED_SOCKET_RELATIVE_PATH,
+            Self::Agent => AGENT_SOCKET_RELATIVE_PATH,
+        }
+    }
+
+    fn session_store_dir(self) -> &'static str {
+        match self {
+            Self::Shared => SHARED_SESSION_STORE_DIR,
+            Self::Agent => AGENT_SESSION_STORE_DIR,
+        }
+    }
+
+    fn flag_name(self) -> &'static str {
+        match self {
+            Self::Shared => "shared",
+            Self::Agent => "agent",
+        }
+    }
+}
 
 #[derive(Serialize)]
 struct Request<'a> {
@@ -38,22 +70,25 @@ struct SharedTab {
     instance: String,
 }
 
-fn socket_path(runtime_dir: Option<std::ffi::OsString>) -> Result<PathBuf> {
-    let runtime_dir = runtime_dir.context("XDG_RUNTIME_DIR is required for --browser shared")?;
+fn socket_path(backend: SharedBackend, runtime_dir: Option<std::ffi::OsString>) -> Result<PathBuf> {
+    let flag = backend.flag_name();
+    let runtime_dir =
+        runtime_dir.with_context(|| format!("XDG_RUNTIME_DIR is required for --browser {flag}"))?;
     let runtime_dir = PathBuf::from(runtime_dir);
     if !runtime_dir.is_absolute() {
-        bail!("XDG_RUNTIME_DIR must be an absolute path for --browser shared");
+        bail!("XDG_RUNTIME_DIR must be an absolute path for --browser {flag}");
     }
-    Ok(runtime_dir.join(SOCKET_RELATIVE_PATH))
+    Ok(runtime_dir.join(backend.socket_relative_path()))
 }
 
 async fn send(
+    backend: SharedBackend,
     tab: u64,
     command: &str,
     argument: &str,
     instance: Option<&str>,
 ) -> Result<serde_json::Value> {
-    let socket = socket_path(std::env::var_os("XDG_RUNTIME_DIR"))?;
+    let socket = socket_path(backend, std::env::var_os("XDG_RUNTIME_DIR"))?;
     let deadline = if command == "enpass_fill" {
         ENPASS_FILL_TIMEOUT
     } else {
@@ -68,6 +103,7 @@ async fn send(
 }
 
 pub async fn run(
+    backend: SharedBackend,
     command: Command,
     tab: Option<String>,
     session: Option<String>,
@@ -76,34 +112,54 @@ pub async fn run(
     match command {
         Command::Tabs {
             action: TabsCommand::List,
-        } => list_tabs(tab.as_deref(), session.as_deref(), json).await,
+        } => list_tabs(backend, tab.as_deref(), session.as_deref(), json).await,
         Command::Tabs {
             action: TabsCommand::New { url },
-        } => new_tab(tab.as_deref(), session.as_deref(), url.as_deref(), json).await,
+        } => {
+            new_tab(
+                backend,
+                tab.as_deref(),
+                session.as_deref(),
+                url.as_deref(),
+                json,
+            )
+            .await
+        }
         Command::Tabs {
             action: TabsCommand::Switch { index },
-        } => switch_shared_session(session, index).await,
-        Command::Tabs { .. } => {
-            bail!("Only tabs list, tabs new and tabs switch are supported by --browser shared")
-        }
-        command => run_page_command(command, tab, session, json).await,
+        } => switch_shared_session(backend, session, index).await,
+        Command::Tabs { .. } => bail!(
+            "Only tabs list, tabs new and tabs switch are supported by --browser {}",
+            backend.flag_name()
+        ),
+        command => run_page_command(backend, command, tab, session, json).await,
     }
 }
 
-async fn switch_shared_session(session: Option<String>, index: usize) -> Result<()> {
-    let session = session.context("--browser shared tabs switch requires --session <key>")?;
-    switch_session(&session, index).await
+async fn switch_shared_session(
+    backend: SharedBackend,
+    session: Option<String>,
+    index: usize,
+) -> Result<()> {
+    let session = session.with_context(|| {
+        format!(
+            "--browser {} tabs switch requires --session <key>",
+            backend.flag_name()
+        )
+    })?;
+    switch_session(backend, &session, index).await
 }
 
 async fn run_page_command(
+    backend: SharedBackend,
     command: Command,
     tab: Option<String>,
     session: Option<String>,
     json: bool,
 ) -> Result<()> {
-    let (tab_id, instance) = resolve_tab(tab, session).await?;
-    let (name, argument) = command_request(command)?;
-    let result = send(tab_id, name, &argument, instance.as_deref()).await?;
+    let (tab_id, instance) = resolve_tab(backend, tab, session).await?;
+    let (name, argument) = command_request(backend, command)?;
+    let result = send(backend, tab_id, name, &argument, instance.as_deref()).await?;
     if name == "enpass_fill" {
         if result.as_str() != Some("filled") {
             bail!("Enpass fill was not confirmed");
@@ -124,20 +180,27 @@ async fn run_page_command(
     Ok(())
 }
 
-async fn list_tabs(tab: Option<&str>, session: Option<&str>, json: bool) -> Result<()> {
-    let tabs = request_tabs().await?;
+async fn list_tabs(
+    backend: SharedBackend,
+    tab: Option<&str>,
+    session: Option<&str>,
+    json: bool,
+) -> Result<()> {
+    let tabs = request_tabs(backend).await?;
     let selected = match (tab, session) {
         (Some(id), _) => Some(
             id.parse::<u64>()
                 .context("--tab must be a numeric shared-browser tab ID")?,
         ),
-        (None, Some(key)) => session_store()?.bound_target(key)?.and_then(|bound| {
-            let (id, expected_instance) = bound.split_once(':')?;
-            let id = id.parse::<u64>().ok()?;
-            tabs.iter()
-                .any(|item| item.id == id && item.instance == expected_instance)
-                .then_some(id)
-        }),
+        (None, Some(key)) => session_store(backend)?
+            .bound_target(key)?
+            .and_then(|bound| {
+                let (id, expected_instance) = bound.split_once(':')?;
+                let id = id.parse::<u64>().ok()?;
+                tabs.iter()
+                    .any(|item| item.id == id && item.instance == expected_instance)
+                    .then_some(id)
+            }),
         (None, None) => None,
     };
     let targets = tabs
@@ -158,8 +221,8 @@ async fn list_tabs(tab: Option<&str>, session: Option<&str>, json: bool) -> Resu
     Ok(())
 }
 
-async fn request_tabs() -> Result<Vec<SharedTab>> {
-    let value = send(0, "list", "", None).await?;
+async fn request_tabs(backend: SharedBackend) -> Result<Vec<SharedTab>> {
+    let value = send(backend, 0, "list", "", None).await?;
     let rows = value
         .as_str()
         .context("Shared browser returned an invalid list response")?;
@@ -168,6 +231,7 @@ async fn request_tabs() -> Result<Vec<SharedTab>> {
 }
 
 async fn new_tab(
+    backend: SharedBackend,
     tab: Option<&str>,
     session: Option<&str>,
     url: Option<&str>,
@@ -179,14 +243,14 @@ async fn new_tab(
     let argument = url
         .map(crate::commands::open_target_url)
         .unwrap_or_default();
-    let result = send(0, "new", &argument, None).await?;
+    let result = send(backend, 0, "new", &argument, None).await?;
     let row = result
         .as_str()
         .context("Shared browser returned an invalid new tab response")?;
     let tab: SharedTab = serde_json::from_str(row)
         .map_err(|_| anyhow::anyhow!("Shared browser returned an invalid new tab row"))?;
     if let Some(key) = session {
-        bind_session(key, &tab)?;
+        bind_session(backend, key, &tab)?;
     }
     if json {
         println!("{}", serde_json::to_string(&tab)?);
@@ -199,19 +263,20 @@ async fn new_tab(
     Ok(())
 }
 
-async fn switch_session(session: &str, index: usize) -> Result<()> {
-    let tabs = request_tabs().await?;
+async fn switch_session(backend: SharedBackend, session: &str, index: usize) -> Result<()> {
+    let tabs = request_tabs(backend).await?;
     let tab = tabs.get(index).context("Tab index out of range")?;
-    bind_session(session, tab)?;
+    bind_session(backend, session, tab)?;
     println!("✓ Session now uses tab {index}: {} [{}]", tab.title, tab.id);
     Ok(())
 }
 
-fn bind_session(session: &str, tab: &SharedTab) -> Result<()> {
-    session_store()?.bind(session, &format!("{}:{}", tab.id, tab.instance))
+fn bind_session(backend: SharedBackend, session: &str, tab: &SharedTab) -> Result<()> {
+    session_store(backend)?.bind(session, &format!("{}:{}", tab.id, tab.instance))
 }
 
 async fn resolve_tab(
+    backend: SharedBackend,
     tab: Option<String>,
     session: Option<String>,
 ) -> Result<(u64, Option<String>)> {
@@ -223,7 +288,7 @@ async fn resolve_tab(
             None,
         )),
         (None, Some(key)) => {
-            let binding = session_store()?
+            let binding = session_store(backend)?
                 .bound_target(&key)?
                 .context("Shared session has no tab; run `tabs switch <index>` first")?;
             let (id, instance) = binding
@@ -234,11 +299,14 @@ async fn resolve_tab(
                 Some(instance.to_string()),
             ))
         }
-        (None, None) => bail!("Pass --tab <id> or --session <key> for --browser shared"),
+        (None, None) => bail!(
+            "Pass --tab <id> or --session <key> for --browser {}",
+            backend.flag_name()
+        ),
     }
 }
 
-fn session_store() -> Result<crate::tab_target::SessionStore> {
+fn session_store(backend: SharedBackend) -> Result<crate::tab_target::SessionStore> {
     let state = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
@@ -249,11 +317,11 @@ fn session_store() -> Result<crate::tab_target::SessionStore> {
         })
         .context("Cannot locate shared session store: HOME is not set")?;
     Ok(crate::tab_target::SessionStore::new(
-        state.join("browser-cli/shared-sessions"),
+        state.join(backend.session_store_dir()),
     ))
 }
 
-fn command_request(command: Command) -> Result<(&'static str, String)> {
+fn command_request(backend: SharedBackend, command: Command) -> Result<(&'static str, String)> {
     let request = match command {
         Command::EnpassFill { origin, username } => {
             ("enpass_fill", enpass_argument(&origin, &username)?)
@@ -267,7 +335,7 @@ fn command_request(command: Command) -> Result<(&'static str, String)> {
             ("type", serde_json::json!([selector, text]).to_string())
         }
         Command::Press { key } => ("press", key),
-        Command::Get { what } => get_request(what)?,
+        Command::Get { what } => get_request(backend, what)?,
         Command::Snapshot {
             interactive: true,
             compact: true,
@@ -277,7 +345,10 @@ fn command_request(command: Command) -> Result<(&'static str, String)> {
             full: false,
             mini: false,
         } => ("snapshot", String::new()),
-        _ => bail!("Command is not supported by --browser shared"),
+        _ => bail!(
+            "Command is not supported by --browser {}",
+            backend.flag_name()
+        ),
     };
     Ok(request)
 }
@@ -295,12 +366,15 @@ fn enpass_argument(origin: &str, username: &str) -> Result<String> {
     Ok(serde_json::json!({"origin": origin, "username": username}).to_string())
 }
 
-fn get_request(what: GetCommand) -> Result<(&'static str, String)> {
+fn get_request(backend: SharedBackend, what: GetCommand) -> Result<(&'static str, String)> {
     match what {
         GetCommand::Url => Ok(("url", String::new())),
         GetCommand::Title => Ok(("title", String::new())),
         GetCommand::Text { selector } => Ok(("text", selector.unwrap_or_default())),
-        _ => bail!("Command is not supported by --browser shared"),
+        _ => bail!(
+            "Command is not supported by --browser {}",
+            backend.flag_name()
+        ),
     }
 }
 
@@ -469,37 +543,49 @@ mod tests {
 
     #[test]
     fn snapshot_argument_is_empty_and_open_url_matches_chromium_normalization() {
-        let request = command_request(Command::Snapshot {
-            interactive: true,
-            compact: true,
-            react: false,
-            depth: None,
-            filter: None,
-            full: false,
-            mini: false,
-        })
+        let request = command_request(
+            SharedBackend::Shared,
+            Command::Snapshot {
+                interactive: true,
+                compact: true,
+                react: false,
+                depth: None,
+                filter: None,
+                full: false,
+                mini: false,
+            },
+        )
         .unwrap();
         assert_eq!(request, ("snapshot", String::new()));
         assert_eq!(
-            command_request(Command::Open {
-                url: "example.com/path".into(),
-            })
+            command_request(
+                SharedBackend::Shared,
+                Command::Open {
+                    url: "example.com/path".into(),
+                },
+            )
             .unwrap(),
             ("open", "https://example.com/path".into())
         );
         assert_eq!(
-            command_request(Command::Open {
-                url: "http://example.com/path".into(),
-            })
+            command_request(
+                SharedBackend::Shared,
+                Command::Open {
+                    url: "http://example.com/path".into(),
+                },
+            )
             .unwrap(),
             ("open", "http://example.com/path".into())
         );
         assert!(
-            command_request(Command::Get {
-                what: GetCommand::Html {
-                    selector: "main".into(),
+            command_request(
+                SharedBackend::Shared,
+                Command::Get {
+                    what: GetCommand::Html {
+                        selector: "main".into(),
+                    },
                 },
-            })
+            )
             .is_err()
         );
     }
@@ -507,21 +593,26 @@ mod tests {
     #[test]
     fn runtime_directory_must_be_absolute() {
         assert!(
-            socket_path(None)
+            socket_path(SharedBackend::Shared, None)
                 .unwrap_err()
                 .to_string()
                 .contains("XDG_RUNTIME_DIR is required")
         );
         assert!(
-            socket_path(Some("relative".into()))
+            socket_path(SharedBackend::Shared, Some("relative".into()))
                 .unwrap_err()
                 .to_string()
                 .contains("absolute path")
         );
         assert!(
-            socket_path(Some("/run/user/1000".into()))
+            socket_path(SharedBackend::Shared, Some("/run/user/1000".into()))
                 .unwrap()
-                .ends_with(SOCKET_RELATIVE_PATH)
+                .ends_with(SHARED_SOCKET_RELATIVE_PATH)
+        );
+        assert!(
+            socket_path(SharedBackend::Agent, Some("/run/user/1000".into()))
+                .unwrap()
+                .ends_with(AGENT_SOCKET_RELATIVE_PATH)
         );
     }
 
@@ -543,7 +634,7 @@ mod tests {
                 "type",
             ),
         ] {
-            let (name, argument) = command_request(command).unwrap();
+            let (name, argument) = command_request(SharedBackend::Shared, command).unwrap();
             assert_eq!(name, expected_name);
             let pair: serde_json::Value = serde_json::from_str(&argument).unwrap();
             assert_eq!(pair.as_array().unwrap().len(), 2);

@@ -20,6 +20,7 @@ fn browser_cli(args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_browser-cli"));
     command
         .args(args)
+        .env_remove("BROWSER_CLI_BROWSER")
         .env_remove("BROWSER_CLI_TAB")
         .env_remove("BROWSER_CLI_SESSION");
     for (key, value) in env {
@@ -503,14 +504,23 @@ fn shared_fill_and_type_send_json_pairs_without_echoing_text() {
     std::fs::remove_dir_all(runtime).unwrap();
 }
 
-fn shared_runtime(name: &str) -> (std::path::PathBuf, UnixListener) {
+fn backend_runtime(name: &str, socket_subdir: &str) -> (std::path::PathBuf, UnixListener) {
     let runtime =
         std::env::temp_dir().join(format!("browser-cli-shared-{name}-{}", std::process::id()));
-    let socket_dir = runtime.join("browser");
+    let _ = std::fs::remove_dir_all(&runtime);
+    let socket_dir = runtime.join(socket_subdir);
     std::fs::create_dir_all(&socket_dir).unwrap();
     std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).unwrap();
     let listener = UnixListener::bind(socket_dir.join("shared-tab.sock")).unwrap();
     (runtime, listener)
+}
+
+fn shared_runtime(name: &str) -> (std::path::PathBuf, UnixListener) {
+    backend_runtime(name, "browser")
+}
+
+fn agent_runtime(name: &str) -> (std::path::PathBuf, UnixListener) {
+    backend_runtime(name, "browser-agent")
 }
 
 fn enpass_call(
@@ -789,4 +799,218 @@ fn explicit_tab_flag_overrides_the_environment_session() {
     assert!(!output.status.success());
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains("--tab already names the tab"), "{stderr}");
+}
+
+#[test]
+fn agent_backend_uses_browser_agent_socket_and_shared_does_not() {
+    let (runtime, listener) = agent_runtime("agent-only");
+    let env = [("XDG_RUNTIME_DIR", runtime.to_str().unwrap())];
+    let server = std::thread::spawn(move || {
+        reply_to_shared_request(
+            &listener,
+            serde_json::json!({"tab": 0, "command": "list", "argument": ""}),
+            serde_json::json!([{"id": 5, "title": "Agent", "url": "https://agent.example", "loaded": true, "instance": "agent-1"}]),
+        );
+    });
+    let shared = browser_cli(&["--browser", "shared", "tabs", "list"], &env);
+    assert!(!shared.status.success());
+    let shared_err = String::from_utf8(shared.stderr).unwrap();
+    assert!(
+        shared_err.contains("browser/shared-tab.sock"),
+        "expected shared to target browser/shared-tab.sock, got: {shared_err}"
+    );
+    let agent = browser_cli(&["--browser", "agent", "--json", "tabs", "list"], &env);
+    assert!(
+        agent.status.success(),
+        "{}",
+        String::from_utf8_lossy(&agent.stderr)
+    );
+    let rows: serde_json::Value = serde_json::from_slice(&agent.stdout).unwrap();
+    assert_eq!(rows[0]["id"], "5");
+    assert_eq!(rows[0]["title"], "Agent");
+    server.join().unwrap();
+    std::fs::remove_dir_all(runtime).unwrap();
+}
+
+#[test]
+fn browser_env_selects_default_backend_documents_help_and_rejects_invalid_values() {
+    let help = browser_cli(&["--help"], &[]);
+    assert!(help.status.success());
+    let help_text = String::from_utf8(help.stdout).unwrap();
+    assert!(
+        help_text.contains("Defaults to $BROWSER_CLI_BROWSER"),
+        "{help_text}"
+    );
+
+    let invalid = browser_cli(
+        &["tabs", "list"],
+        &[("BROWSER_CLI_BROWSER", "not-a-backend")],
+    );
+    assert!(!invalid.status.success());
+    let invalid_err = String::from_utf8(invalid.stderr).unwrap();
+    assert!(
+        invalid_err.contains("invalid value 'not-a-backend' for '--browser <BROWSER>'"),
+        "{invalid_err}"
+    );
+
+    let (runtime, listener) = agent_runtime("env-default");
+    let server = std::thread::spawn(move || {
+        reply_to_shared_request(
+            &listener,
+            serde_json::json!({"tab": 0, "command": "list", "argument": ""}),
+            serde_json::json!([{"id": 8, "title": "Env", "url": "https://env.example", "loaded": true, "instance": "agent-1"}]),
+        );
+    });
+    let env_agent = browser_cli(
+        &["--json", "tabs", "list"],
+        &[
+            ("XDG_RUNTIME_DIR", runtime.to_str().unwrap()),
+            ("BROWSER_CLI_BROWSER", "agent"),
+        ],
+    );
+    assert!(
+        env_agent.status.success(),
+        "{}",
+        String::from_utf8_lossy(&env_agent.stderr)
+    );
+    let rows: serde_json::Value = serde_json::from_slice(&env_agent.stdout).unwrap();
+    assert_eq!(rows[0]["id"], "8");
+    server.join().unwrap();
+    std::fs::remove_dir_all(runtime).unwrap();
+}
+
+#[test]
+fn shared_and_agent_session_bindings_are_isolated() {
+    let runtime = std::env::temp_dir().join(format!(
+        "browser-cli-isolated-bindings-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&runtime);
+    let shared_dir = runtime.join("browser");
+    let agent_dir = runtime.join("browser-agent");
+    let state = runtime.join("state");
+    std::fs::create_dir_all(&shared_dir).unwrap();
+    std::fs::create_dir_all(&agent_dir).unwrap();
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let shared_listener = UnixListener::bind(shared_dir.join("shared-tab.sock")).unwrap();
+    let agent_listener = UnixListener::bind(agent_dir.join("shared-tab.sock")).unwrap();
+    let env = [
+        ("XDG_RUNTIME_DIR", runtime.to_str().unwrap()),
+        ("XDG_STATE_HOME", state.to_str().unwrap()),
+    ];
+
+    let agent_server = std::thread::spawn(move || {
+        reply_to_shared_request(
+            &agent_listener,
+            serde_json::json!({"tab": 0, "command": "new", "argument": "https://agent.example"}),
+            serde_json::json!({"id": 101, "title": "Agent", "url": "https://agent.example", "loaded": true, "instance": "agent-inst"}),
+        );
+        let (stream, _) = agent_listener.accept().unwrap();
+        let mut reader = std::io::BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(
+            request,
+            serde_json::json!({"tab": 101, "command": "url", "argument": "", "instance": "agent-inst"})
+        );
+        writeln!(
+            reader.into_inner(),
+            r#"{{"ok":true,"result":"https://agent.example"}}"#
+        )
+        .unwrap();
+    });
+    let shared_server = std::thread::spawn(move || {
+        reply_to_shared_request(
+            &shared_listener,
+            serde_json::json!({"tab": 0, "command": "new", "argument": "https://shared.example"}),
+            serde_json::json!({"id": 202, "title": "Shared", "url": "https://shared.example", "loaded": true, "instance": "shared-inst"}),
+        );
+        let (stream, _) = shared_listener.accept().unwrap();
+        let mut reader = std::io::BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(
+            request,
+            serde_json::json!({"tab": 202, "command": "url", "argument": "", "instance": "shared-inst"})
+        );
+        writeln!(
+            reader.into_inner(),
+            r#"{{"ok":true,"result":"https://shared.example"}}"#
+        )
+        .unwrap();
+    });
+
+    let bound_agent = browser_cli(
+        &[
+            "--browser",
+            "agent",
+            "--session",
+            "work",
+            "tabs",
+            "new",
+            "https://agent.example",
+        ],
+        &env,
+    );
+    assert!(
+        bound_agent.status.success(),
+        "{}",
+        String::from_utf8_lossy(&bound_agent.stderr)
+    );
+
+    // Binding on agent must NOT resolve on shared.
+    let shared_before = browser_cli(
+        &["--browser", "shared", "--session", "work", "get", "url"],
+        &env,
+    );
+    assert!(!shared_before.status.success());
+    assert!(
+        String::from_utf8_lossy(&shared_before.stderr).contains("Shared session has no tab"),
+        "{}",
+        String::from_utf8_lossy(&shared_before.stderr)
+    );
+
+    let bound_shared = browser_cli(
+        &[
+            "--browser",
+            "shared",
+            "--session",
+            "work",
+            "tabs",
+            "new",
+            "https://shared.example",
+        ],
+        &env,
+    );
+    assert!(
+        bound_shared.status.success(),
+        "{}",
+        String::from_utf8_lossy(&bound_shared.stderr)
+    );
+
+    let agent_url = browser_cli(
+        &["--browser", "agent", "--session", "work", "get", "url"],
+        &env,
+    );
+    assert!(agent_url.status.success());
+    assert_eq!(
+        String::from_utf8(agent_url.stdout).unwrap().trim(),
+        "https://agent.example"
+    );
+
+    let shared_url = browser_cli(
+        &["--browser", "shared", "--session", "work", "get", "url"],
+        &env,
+    );
+    assert!(shared_url.status.success());
+    assert_eq!(
+        String::from_utf8(shared_url.stdout).unwrap().trim(),
+        "https://shared.example"
+    );
+
+    agent_server.join().unwrap();
+    shared_server.join().unwrap();
+    std::fs::remove_dir_all(runtime).unwrap();
 }
