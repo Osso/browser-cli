@@ -128,6 +128,16 @@ async fn send(
     send_with_limit(&socket, &request, max_response_bytes).await
 }
 
+struct TargetSelection {
+    tab: Option<String>,
+    session: Option<String>,
+}
+
+enum WaitKind {
+    Millis(u64),
+    Selector(String),
+}
+
 pub async fn run(
     backend: SharedBackend,
     command: Command,
@@ -135,44 +145,60 @@ pub async fn run(
     session: Option<String>,
     json: bool,
 ) -> Result<()> {
+    let selection = TargetSelection { tab, session };
     match command {
-        Command::Tabs {
-            action: TabsCommand::List,
-        } => list_tabs(backend, tab.as_deref(), session.as_deref(), json).await,
-        Command::Tabs {
-            action: TabsCommand::New { url },
-        } => {
+        Command::Tabs { action } => run_tabs_command(backend, action, selection, json).await,
+        Command::Open { url } => open_url(backend, selection, &url).await,
+        Command::Screenshot { path, full } => {
+            take_screenshot(backend, selection, &path, full).await
+        }
+        Command::Wait { target, url, load } => {
+            let kind = parse_wait_kind(backend, target, url, load)?;
+            wait_command(backend, selection, kind).await
+        }
+        command => run_page_command(backend, command, selection, json).await,
+    }
+}
+
+async fn run_tabs_command(
+    backend: SharedBackend,
+    action: TabsCommand,
+    selection: TargetSelection,
+    json: bool,
+) -> Result<()> {
+    match action {
+        TabsCommand::List => {
+            list_tabs(
+                backend,
+                selection.tab.as_deref(),
+                selection.session.as_deref(),
+                json,
+            )
+            .await
+        }
+        TabsCommand::New { url } => {
             new_tab(
                 backend,
-                tab.as_deref(),
-                session.as_deref(),
+                selection.tab.as_deref(),
+                selection.session.as_deref(),
                 url.as_deref(),
                 json,
             )
             .await
         }
-        Command::Tabs {
-            action: TabsCommand::Switch { index },
-        } => switch_shared_session(backend, session, index).await,
-        Command::Tabs { .. } => bail!(
+        TabsCommand::Switch { index } => {
+            switch_shared_session(backend, selection.session, index).await
+        }
+        TabsCommand::Close => bail!(
             "Only tabs list, tabs new and tabs switch are supported by --browser {}",
             backend.flag_name()
         ),
-        Command::Open { url } => open_url(backend, tab, session, &url).await,
-        Command::Screenshot { path, full } => {
-            take_screenshot(backend, tab, session, &path, full).await
-        }
-        Command::Wait { target, url, load } => {
-            wait_command(backend, tab, session, target, url, load).await
-        }
-        command => run_page_command(backend, command, tab, session, json).await,
     }
 }
 
 async fn take_screenshot(
     backend: SharedBackend,
-    tab: Option<String>,
-    session: Option<String>,
+    selection: TargetSelection,
     path: &str,
     full: bool,
 ) -> Result<()> {
@@ -182,7 +208,7 @@ async fn take_screenshot(
             backend.flag_name()
         );
     }
-    let (tab_id, instance) = resolve_tab(backend, tab, session).await?;
+    let (tab_id, instance) = resolve_tab(backend, selection).await?;
     let result = send(backend, tab_id, "screenshot", "", instance.as_deref()).await?;
     let encoded = result
         .as_str()
@@ -219,38 +245,42 @@ struct PollOptions {
     interval: Duration,
 }
 
-async fn wait_command(
+fn parse_wait_kind(
     backend: SharedBackend,
-    tab: Option<String>,
-    session: Option<String>,
     target: Option<String>,
     url: Option<String>,
     load: Option<String>,
-) -> Result<()> {
+) -> Result<WaitKind> {
+    let flag = backend.flag_name();
     if url.is_some() {
-        bail!(
-            "URL wait is not supported by --browser {}",
-            backend.flag_name()
-        );
+        bail!("URL wait is not supported by --browser {flag}");
     }
     if load.is_some() {
-        bail!(
-            "Load state wait is not supported by --browser {}",
-            backend.flag_name()
-        );
+        bail!("Load state wait is not supported by --browser {flag}");
     }
     let Some(target) = target else {
-        bail!(
-            "wait requires milliseconds or a CSS selector for --browser {}",
-            backend.flag_name()
-        );
+        bail!("wait requires milliseconds or a CSS selector for --browser {flag}");
     };
     if let Ok(ms) = target.parse::<u64>() {
-        tokio::time::sleep(Duration::from_millis(ms)).await;
-        println!("✓ Waited {ms}ms");
-        return Ok(());
+        return Ok(WaitKind::Millis(ms));
     }
-    let (tab_id, instance) = resolve_tab(backend, tab, session).await?;
+    Ok(WaitKind::Selector(target))
+}
+
+async fn wait_command(
+    backend: SharedBackend,
+    selection: TargetSelection,
+    kind: WaitKind,
+) -> Result<()> {
+    let selector = match kind {
+        WaitKind::Millis(ms) => {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            println!("✓ Waited {ms}ms");
+            return Ok(());
+        }
+        WaitKind::Selector(selector) => selector,
+    };
+    let (tab_id, instance) = resolve_tab(backend, selection).await?;
     let socket = socket_path(backend, std::env::var_os("XDG_RUNTIME_DIR"))?;
     let poll_target = PollTarget {
         socket: &socket,
@@ -261,7 +291,7 @@ async fn wait_command(
         limit: WAIT_SELECTOR_TIMEOUT,
         interval: WAIT_POLL_INTERVAL,
     };
-    wait_for_selector(&poll_target, &target, options).await?;
+    wait_for_selector(&poll_target, &selector, options).await?;
     println!("✓ Element found");
     Ok(())
 }
@@ -300,14 +330,9 @@ fn parse_element_count(result: &serde_json::Value) -> Result<u64> {
         .context("Shared browser returned an invalid element count")
 }
 
-async fn open_url(
-    backend: SharedBackend,
-    tab: Option<String>,
-    session: Option<String>,
-    url: &str,
-) -> Result<()> {
+async fn open_url(backend: SharedBackend, selection: TargetSelection, url: &str) -> Result<()> {
     let target_url = crate::commands::open_target_url(url);
-    match (tab, session) {
+    match (selection.tab, selection.session) {
         (Some(_), Some(_)) => bail!("Pass either --tab or --session, not both"),
         (Some(tab_id), None) => {
             let id = tab_id
@@ -387,56 +412,50 @@ async fn switch_shared_session(
 async fn run_page_command(
     backend: SharedBackend,
     command: Command,
-    tab: Option<String>,
-    session: Option<String>,
+    selection: TargetSelection,
     json: bool,
 ) -> Result<()> {
-    let (tab_id, instance) = resolve_tab(backend, tab, session).await?;
+    let (tab_id, instance) = resolve_tab(backend, selection).await?;
     let (name, argument) = command_request(backend, command)?;
     let result = send(backend, tab_id, name, &argument, instance.as_deref()).await?;
     print_page_result(name, &result, json)
 }
 
 fn print_page_result(name: &str, result: &serde_json::Value, json: bool) -> Result<()> {
-    if name == "enpass_fill" {
-        if result.as_str() != Some("filled") {
-            bail!("Enpass fill was not confirmed");
+    match name {
+        "enpass_fill" => {
+            if result.as_str() != Some("filled") {
+                bail!("Enpass fill was not confirmed");
+            }
+            println!("✓ Enpass fill completed");
         }
-        println!("✓ Enpass fill completed");
-        return Ok(());
-    }
-    if matches!(name, "fill" | "type") {
-        println!("✓ {name}");
-        return Ok(());
-    }
-    if let Some(label) = navigation_label(name) {
-        let _ = result
-            .as_str()
-            .context("Shared browser response result is not text")?;
-        println!("✓ {label}");
-        return Ok(());
-    }
-    if name == "count" {
-        println!("{}", parse_element_count(result)?);
-        return Ok(());
-    }
-    let text = result
-        .as_str()
-        .context("Shared browser response result is not text")?;
-    if json && matches!(name, "title" | "url") {
-        println!("{}", serde_json::json!({(name): text}));
-    } else {
-        println!("{text}");
+        "fill" | "type" => println!("✓ {name}"),
+        "back" | "forward" | "reload" => {
+            result
+                .as_str()
+                .context("Shared browser response result is not text")?;
+            println!("✓ {}", navigation_label(name));
+        }
+        "count" => println!("{}", parse_element_count(result)?),
+        _ => {
+            let text = result
+                .as_str()
+                .context("Shared browser response result is not text")?;
+            if json && matches!(name, "title" | "url") {
+                println!("{}", serde_json::json!({(name): text}));
+            } else {
+                println!("{text}");
+            }
+        }
     }
     Ok(())
 }
 
-fn navigation_label(command: &str) -> Option<&'static str> {
+fn navigation_label(command: &str) -> &'static str {
     match command {
-        "back" => Some("Back"),
-        "forward" => Some("Forward"),
-        "reload" => Some("Reloaded"),
-        _ => None,
+        "back" => "Back",
+        "forward" => "Forward",
+        _ => "Reloaded",
     }
 }
 
@@ -540,10 +559,9 @@ fn bind_session(backend: SharedBackend, session: &str, tab: &SharedTab) -> Resul
 
 async fn resolve_tab(
     backend: SharedBackend,
-    tab: Option<String>,
-    session: Option<String>,
+    selection: TargetSelection,
 ) -> Result<(u64, Option<String>)> {
-    match (tab, session) {
+    match (selection.tab, selection.session) {
         (Some(_), Some(_)) => bail!("Pass either --tab or --session, not both"),
         (Some(tab), None) => Ok((
             tab.parse()
