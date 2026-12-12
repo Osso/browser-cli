@@ -132,8 +132,79 @@ pub async fn run(
             "Only tabs list, tabs new and tabs switch are supported by --browser {}",
             backend.flag_name()
         ),
+        Command::Open { url } => open_url(backend, tab, session, &url).await,
         command => run_page_command(backend, command, tab, session, json).await,
     }
+}
+
+async fn open_url(
+    backend: SharedBackend,
+    tab: Option<String>,
+    session: Option<String>,
+    url: &str,
+) -> Result<()> {
+    let target_url = crate::commands::open_target_url(url);
+    match (tab, session) {
+        (Some(_), Some(_)) => bail!("Pass either --tab or --session, not both"),
+        (Some(tab_id), None) => {
+            let id = tab_id
+                .parse::<u64>()
+                .context("--tab must be a numeric shared-browser tab ID")?;
+            navigate_tab(backend, id, None, &target_url).await
+        }
+        (None, Some(key)) => open_session_url(backend, &key, &target_url).await,
+        (None, None) => bail!(
+            "Pass --tab <id> or --session <key> for --browser {}",
+            backend.flag_name()
+        ),
+    }
+}
+
+async fn open_session_url(backend: SharedBackend, session: &str, url: &str) -> Result<()> {
+    if let Some((id, instance)) = live_session_binding(backend, session).await? {
+        return navigate_tab(backend, id, Some(&instance), url).await;
+    }
+    let tab = request_new_tab(backend, url).await?;
+    bind_session(backend, session, &tab)?;
+    println!("{}", tab.url);
+    Ok(())
+}
+
+async fn navigate_tab(
+    backend: SharedBackend,
+    tab_id: u64,
+    instance: Option<&str>,
+    url: &str,
+) -> Result<()> {
+    let result = send(backend, tab_id, "open", url, instance).await?;
+    let text = result
+        .as_str()
+        .context("Shared browser response result is not text")?;
+    println!("{text}");
+    Ok(())
+}
+
+async fn live_session_binding(
+    backend: SharedBackend,
+    session: &str,
+) -> Result<Option<(u64, String)>> {
+    let Some(bound) = session_store(backend)?.bound_target(session)? else {
+        return Ok(None);
+    };
+    let Some((id, instance)) = parse_binding(&bound) else {
+        return Ok(None);
+    };
+    let tabs = request_tabs(backend).await?;
+    let is_live = tabs
+        .iter()
+        .any(|tab| tab.id == id && tab.instance == instance);
+    Ok(is_live.then(|| (id, instance.to_string())))
+}
+
+fn parse_binding(bound: &str) -> Option<(u64, &str)> {
+    let (id, instance) = bound.split_once(':')?;
+    let id = id.parse::<u64>().ok()?;
+    (!instance.is_empty()).then_some((id, instance))
 }
 
 async fn switch_shared_session(
@@ -195,8 +266,7 @@ async fn list_tabs(
         (None, Some(key)) => session_store(backend)?
             .bound_target(key)?
             .and_then(|bound| {
-                let (id, expected_instance) = bound.split_once(':')?;
-                let id = id.parse::<u64>().ok()?;
+                let (id, expected_instance) = parse_binding(&bound)?;
                 tabs.iter()
                     .any(|item| item.id == id && item.instance == expected_instance)
                     .then_some(id)
@@ -230,6 +300,15 @@ async fn request_tabs(backend: SharedBackend) -> Result<Vec<SharedTab>> {
         .map_err(|_| anyhow::anyhow!("Shared browser returned an invalid tab list"))
 }
 
+async fn request_new_tab(backend: SharedBackend, argument: &str) -> Result<SharedTab> {
+    let result = send(backend, 0, "new", argument, None).await?;
+    let row = result
+        .as_str()
+        .context("Shared browser returned an invalid new tab response")?;
+    serde_json::from_str(row)
+        .map_err(|_| anyhow::anyhow!("Shared browser returned an invalid new tab row"))
+}
+
 async fn new_tab(
     backend: SharedBackend,
     tab: Option<&str>,
@@ -243,12 +322,7 @@ async fn new_tab(
     let argument = url
         .map(crate::commands::open_target_url)
         .unwrap_or_default();
-    let result = send(backend, 0, "new", &argument, None).await?;
-    let row = result
-        .as_str()
-        .context("Shared browser returned an invalid new tab response")?;
-    let tab: SharedTab = serde_json::from_str(row)
-        .map_err(|_| anyhow::anyhow!("Shared browser returned an invalid new tab row"))?;
+    let tab = request_new_tab(backend, &argument).await?;
     if let Some(key) = session {
         bind_session(backend, key, &tab)?;
     }

@@ -146,13 +146,21 @@ fn reply_to_shared_request(
     expected: serde_json::Value,
     result: serde_json::Value,
 ) {
+    reply_text_to_shared_request(listener, expected, &result.to_string());
+}
+
+fn reply_text_to_shared_request(
+    listener: &UnixListener,
+    expected: serde_json::Value,
+    result: &str,
+) {
     let (stream, _) = listener.accept().unwrap();
     let mut reader = std::io::BufReader::new(stream);
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
     let request: serde_json::Value = serde_json::from_str(&line).unwrap();
     assert_eq!(request, expected);
-    let response = serde_json::json!({"ok": true, "result": result.to_string()});
+    let response = serde_json::json!({"ok": true, "result": result});
     writeln!(reader.into_inner(), "{response}").unwrap();
 }
 
@@ -1013,4 +1021,157 @@ fn shared_and_agent_session_bindings_are_isolated() {
     agent_server.join().unwrap();
     shared_server.join().unwrap();
     std::fs::remove_dir_all(runtime).unwrap();
+}
+
+#[test]
+fn agent_open_auto_creates_and_binds_tab_then_navigates_same_tab() {
+    let (runtime, listener) = agent_runtime("open-auto-new");
+    let state = runtime.join("state");
+    let env = [
+        ("XDG_RUNTIME_DIR", runtime.to_str().unwrap()),
+        ("XDG_STATE_HOME", state.to_str().unwrap()),
+        ("BROWSER_CLI_SESSION", "worker"),
+    ];
+    let first_url = "https://example.com/start";
+    let second_url = "https://example.com/next";
+    let created = serde_json::json!({
+        "id": 31,
+        "title": "Start",
+        "url": first_url,
+        "loaded": true,
+        "instance": "agent-1"
+    });
+    let server = std::thread::spawn(move || {
+        // First open (unbound session): creates tab directly via `new` with normalized URL.
+        reply_to_shared_request(
+            &listener,
+            serde_json::json!({"tab": 0, "command": "new", "argument": first_url}),
+            created.clone(),
+        );
+        // Second open (live binding): checks `list`, then sends `open` to the bound tab.
+        reply_to_shared_request(
+            &listener,
+            serde_json::json!({"tab": 0, "command": "list", "argument": ""}),
+            serde_json::json!([created]),
+        );
+        reply_text_to_shared_request(
+            &listener,
+            serde_json::json!({"tab": 31, "command": "open", "argument": second_url, "instance": "agent-1"}),
+            second_url,
+        );
+    });
+
+    let first = browser_cli(&["--browser", "agent", "open", "example.com/start"], &env);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    assert_eq!(String::from_utf8(first.stdout).unwrap().trim(), first_url);
+
+    let second = browser_cli(&["--browser", "agent", "open", second_url], &env);
+    assert!(
+        second.status.success(),
+        "{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    assert_eq!(String::from_utf8(second.stdout).unwrap().trim(), second_url);
+
+    server.join().unwrap();
+    std::fs::remove_dir_all(runtime).unwrap();
+}
+
+#[test]
+fn shared_open_replaces_stale_binding_when_tab_closed_or_instance_changed() {
+    let (runtime, listener) = shared_runtime("open-stale");
+    let state = runtime.join("state");
+    let env = [
+        ("XDG_RUNTIME_DIR", runtime.to_str().unwrap()),
+        ("XDG_STATE_HOME", state.to_str().unwrap()),
+    ];
+    let server = std::thread::spawn(move || {
+        // Initial open creates tab 10 on daemon-1.
+        reply_to_shared_request(
+            &listener,
+            serde_json::json!({"tab": 0, "command": "new", "argument": "https://one.example"}),
+            serde_json::json!({"id": 10, "title": "One", "url": "https://one.example", "loaded": true, "instance": "daemon-1"}),
+        );
+        // Next open sees tab 10 closed -> creates tab 11 on daemon-1.
+        reply_to_shared_request(
+            &listener,
+            serde_json::json!({"tab": 0, "command": "list", "argument": ""}),
+            serde_json::json!([]),
+        );
+        reply_to_shared_request(
+            &listener,
+            serde_json::json!({"tab": 0, "command": "new", "argument": "https://two.example"}),
+            serde_json::json!({"id": 11, "title": "Two", "url": "https://two.example", "loaded": true, "instance": "daemon-1"}),
+        );
+        // Next open sees daemon restarted (instance changed from daemon-1 to daemon-2) -> creates tab 12 on daemon-2.
+        reply_to_shared_request(
+            &listener,
+            serde_json::json!({"tab": 0, "command": "list", "argument": ""}),
+            serde_json::json!([{"id": 11, "title": "Other", "url": "https://other.example", "loaded": true, "instance": "daemon-2"}]),
+        );
+        reply_to_shared_request(
+            &listener,
+            serde_json::json!({"tab": 0, "command": "new", "argument": "https://three.example"}),
+            serde_json::json!({"id": 12, "title": "Three", "url": "https://three.example", "loaded": true, "instance": "daemon-2"}),
+        );
+        // Following get url uses the newly bound tab 12 with daemon-2.
+        reply_text_to_shared_request(
+            &listener,
+            serde_json::json!({"tab": 12, "command": "url", "argument": "", "instance": "daemon-2"}),
+            "https://three.example",
+        );
+    });
+
+    for url in [
+        "https://one.example",
+        "https://two.example",
+        "https://three.example",
+    ] {
+        let out = browser_cli(
+            &["--browser", "shared", "--session", "stale", "open", url],
+            &env,
+        );
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), url);
+    }
+    let current = browser_cli(
+        &["--browser", "shared", "--session", "stale", "get", "url"],
+        &env,
+    );
+    assert!(
+        current.status.success(),
+        "{}",
+        String::from_utf8_lossy(&current.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(current.stdout).unwrap().trim(),
+        "https://three.example"
+    );
+
+    server.join().unwrap();
+    std::fs::remove_dir_all(runtime).unwrap();
+}
+
+#[test]
+fn shared_and_agent_open_without_tab_or_session_stays_an_error() {
+    for backend in ["shared", "agent"] {
+        let output = browser_cli(
+            &["--browser", backend, "open", "https://example.com"],
+            &[("XDG_RUNTIME_DIR", "/tmp")],
+        );
+        assert!(!output.status.success(), "{backend} open should fail");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains("Pass --tab <id> or --session <key>"),
+            "{backend}: {stderr}"
+        );
+    }
 }
