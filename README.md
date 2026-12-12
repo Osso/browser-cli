@@ -81,33 +81,43 @@ The named session is an independent persistent WebDriver session. A WPE session 
 
 ## Shared browser daemon
 
-Use `--browser shared` to send commands to the shared-browser daemon over the current user's Unix socket. The backend requires an absolute `XDG_RUNTIME_DIR` and never falls back to Chromium.
+Use `--browser shared` or `--browser agent` to send commands over the current user's Unix socket. `--browser shared` connects to `$XDG_RUNTIME_DIR/browser/shared-tab.sock` (the full browser). `--browser agent` uses the same protocol on `$XDG_RUNTIME_DIR/browser-agent/shared-tab.sock` (the agent build, where every regular tab is a CLI target). Both backends require an absolute `XDG_RUNTIME_DIR` and never fall back to Chromium.
+
+`--browser` defaults to `$BROWSER_CLI_BROWSER` and falls back to `chromium` when unset. Invalid values fail CLI parsing. Set `BROWSER_CLI_BROWSER=agent` to make the agent build the default backend on a host.
 
 `tabs list` and `tabs new [URL]` need no selector. `tabs new` opens a blank tab if you omit the URL. It rejects `--tab`. With `--session KEY`, it binds the key to the new tab. `tabs close` is not supported.
 
-Page commands need a numeric `--tab <id>` or a session binding created with `tabs new` or `tabs switch`. Shared bindings are separate from Chromium's. They store `<id>:<instance>` to prevent stale selections after a daemon restart.
+Page commands need a numeric `--tab <id>` or a session binding created with `open`, `tabs new`, or `tabs switch`. `shared` and `agent` store session bindings separately from Chromium and from each other (`$XDG_STATE_HOME/browser-cli/shared-sessions` and `$XDG_STATE_HOME/browser-cli/agent-sessions`). Bindings store `<id>:<instance>` to prevent stale selections after a daemon restart.
+
+When `open <url>` runs with `--session KEY` (or `$BROWSER_CLI_SESSION`) and no live binding exists (unbound, closed tab, or changed daemon instance), it creates a new tab with the normalized URL, binds the session to it, and prints the opened URL. When a live binding exists, `open <url>` navigates the bound tab. `open` without `--tab` or `--session` stays an error.
 
 ```bash
-browser-cli --browser shared tabs list
-browser-cli --browser shared --json tabs list
-browser-cli --browser shared --json tabs new https://example.com
-browser-cli --browser shared --session research tabs new
-browser-cli --browser shared --tab 9 get url
-browser-cli --browser shared --session research tabs switch 0
-browser-cli --browser shared --session research get url
-browser-cli --browser shared --tab 9 open example.com
-browser-cli --browser shared --tab 9 open http://example.com
-browser-cli --browser shared --tab 9 --json get title
-browser-cli --browser shared --tab 9 get text '#headline'
-browser-cli --browser shared --tab 9 click '#continue'
-browser-cli --browser shared --tab 9 fill 'input[type=email]' reader@example.com
-browser-cli --browser shared --tab 9 press Enter
-browser-cli --browser shared --tab 9 snapshot --interactive --compact
+export BROWSER_CLI_BROWSER=agent
+browser-cli tabs list
+browser-cli --json tabs list
+browser-cli --json tabs new https://example.com
+browser-cli --session research open example.com
+browser-cli --session research open http://example.com
+browser-cli --tab 9 get url
+browser-cli --session research tabs switch 0
+browser-cli --session research --json get title
+browser-cli --tab 9 get text '#headline'
+browser-cli --tab 9 get count '.item'
+browser-cli --tab 9 click '#continue'
+browser-cli --tab 9 fill 'input[type=email]' reader@example.com
+browser-cli --tab 9 press Enter
+browser-cli --tab 9 back
+browser-cli --tab 9 forward
+browser-cli --tab 9 reload
+browser-cli --tab 9 wait 500
+browser-cli --tab 9 wait '#ready'
+browser-cli --tab 9 screenshot /tmp/claude/screenshot.jpg
+browser-cli --tab 9 snapshot --interactive --compact
 ```
 
-`--json tabs new [URL]` returns one object with a numeric `id`, `title`, `url`, `loaded`, and `instance`. Both `tabs new` and `open` add `https://` to a host without a scheme and accept explicit HTTP URLs. `--json get title` and `--json get url` return the same field objects as Chromium. Fill and type send `[selector,text]` as a JSON string and do not echo either value.
+`--json tabs new [URL]` returns one object with a numeric `id`, `title`, `url`, `loaded`, and `instance`. Both `tabs new` and `open` add `https://` to a host without a scheme and accept explicit HTTP URLs. `--json get title` and `--json get url` return the same field objects as Chromium. Fill and type send `[selector,text]` as a JSON string and do not echo either value. `screenshot` requests a base64 PNG of the visible viewport, transcodes it to JPEG quality 15 to match Chromium output, and rejects `--full`. `wait <ms>` sleeps locally; `wait <selector>` polls `count` every 200 ms up to 30 seconds; `--url` and `--load` wait conditions return an error. `back`, `forward`, and `reload` map directly to the daemon's `back`, `forward`, and `reload` requests.
 
-**Compatibility status:** The normal browser and installed CLI have been tested together for tab discovery, direct ID access, session switching, reading URL/title/text, and filling and clicking on a background page. `snapshot --interactive --compact` currently returns DOM control labels and selectors, not the standard accessibility snapshot. Tab creation, capture, runtime inspection, file attachments, and Secrets Broker integration are not verified on this target. These are gaps relative to [the existing browser-cli commands](src/commands.rs), not a different command contract.
+**Compatibility status:** The normal browser and installed CLI have been tested together for tab discovery, direct ID access, session switching, reading URL/title/text, and filling and clicking on a background page. Live-browser compatibility is checked by the browser repository's scripts. CLI fake-socket tests cover `--browser agent` socket selection, `$BROWSER_CLI_BROWSER`, isolated `shared`/`agent` session bindings, tab creation (`tabs new` and `open` auto-create/rebind), `screenshot`, `back`, `forward`, `reload`, `get count`, and `wait`. `snapshot --interactive --compact` currently returns DOM control labels and selectors, not the standard accessibility snapshot. Runtime inspection, file attachments, and Secrets Broker integration are not supported on this target. These are gaps relative to [the existing browser-cli commands](src/commands.rs), not a different command contract.
 
 ### Enpass login fill
 
