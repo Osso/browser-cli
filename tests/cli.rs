@@ -1175,3 +1175,197 @@ fn shared_and_agent_open_without_tab_or_session_stays_an_error() {
         );
     }
 }
+
+fn tiny_png_base64() -> String {
+    use base64::Engine;
+    let rgba = image::RgbaImage::from_pixel(2, 2, image::Rgba([30, 120, 220, 255]));
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(rgba)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    base64::engine::general_purpose::STANDARD.encode(png.into_inner())
+}
+
+#[test]
+fn agent_screenshot_transcodes_png_payload_to_valid_jpeg_file() {
+    let (runtime, listener) = agent_runtime("screenshot");
+    let out_path = runtime.join("shot.jpg");
+    let env = [("XDG_RUNTIME_DIR", runtime.to_str().unwrap())];
+    let payload = tiny_png_base64();
+    let server = std::thread::spawn(move || {
+        reply_text_to_shared_request(
+            &listener,
+            serde_json::json!({"tab": 9, "command": "screenshot", "argument": ""}),
+            &payload,
+        );
+    });
+
+    let full = browser_cli(
+        &[
+            "--browser",
+            "agent",
+            "--tab",
+            "9",
+            "screenshot",
+            "--full",
+            out_path.to_str().unwrap(),
+        ],
+        &env,
+    );
+    assert!(!full.status.success());
+    assert!(
+        String::from_utf8_lossy(&full.stderr).contains("--full screenshot is not supported"),
+        "{}",
+        String::from_utf8_lossy(&full.stderr)
+    );
+
+    let output = browser_cli(
+        &[
+            "--browser",
+            "agent",
+            "--tab",
+            "9",
+            "screenshot",
+            out_path.to_str().unwrap(),
+        ],
+        &env,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        format!("✓ Screenshot saved to {}", out_path.display())
+    );
+    let bytes = std::fs::read(&out_path).unwrap();
+    assert_eq!(&bytes[..2], &[0xFF, 0xD8]);
+    let decoded = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg).unwrap();
+    assert_eq!((decoded.width(), decoded.height()), (2, 2));
+
+    server.join().unwrap();
+    std::fs::remove_dir_all(runtime).unwrap();
+}
+
+#[test]
+fn agent_wait_polls_count_until_nonzero_sleeps_ms_and_rejects_other_conditions() {
+    let (runtime, listener) = agent_runtime("wait");
+    let env = [("XDG_RUNTIME_DIR", runtime.to_str().unwrap())];
+    let server = std::thread::spawn(move || {
+        reply_text_to_shared_request(
+            &listener,
+            serde_json::json!({"tab": 9, "command": "count", "argument": "#ready"}),
+            "0",
+        );
+        reply_text_to_shared_request(
+            &listener,
+            serde_json::json!({"tab": 9, "command": "count", "argument": "#ready"}),
+            "1",
+        );
+    });
+
+    let start = std::time::Instant::now();
+    let selector_wait = browser_cli(
+        &["--browser", "agent", "--tab", "9", "wait", "#ready"],
+        &env,
+    );
+    let elapsed = start.elapsed();
+    assert!(
+        selector_wait.status.success(),
+        "{}",
+        String::from_utf8_lossy(&selector_wait.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(selector_wait.stdout).unwrap().trim(),
+        "✓ Element found"
+    );
+    assert!(
+        elapsed >= std::time::Duration::from_millis(150),
+        "expected ~200ms poll delay, got {elapsed:?}"
+    );
+
+    let ms_wait = browser_cli(&["--browser", "agent", "wait", "20"], &env);
+    assert!(
+        ms_wait.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ms_wait.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(ms_wait.stdout).unwrap().trim(),
+        "✓ Waited 20ms"
+    );
+
+    for (args, expected_err) in [
+        (
+            vec!["--browser", "agent", "--tab", "9", "wait", "--url", "foo"],
+            "URL wait is not supported",
+        ),
+        (
+            vec!["--browser", "agent", "--tab", "9", "wait", "--load", "idle"],
+            "Load state wait is not supported",
+        ),
+        (
+            vec!["--browser", "agent", "--tab", "9", "wait"],
+            "wait requires milliseconds or a CSS selector",
+        ),
+    ] {
+        let out = browser_cli(&args, &env);
+        assert!(!out.status.success(), "{args:?} should fail");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(stderr.contains(expected_err), "{args:?}: {stderr}");
+    }
+
+    server.join().unwrap();
+    std::fs::remove_dir_all(runtime).unwrap();
+}
+
+#[test]
+fn agent_back_forward_reload_and_get_count_send_expected_requests() {
+    let (runtime, listener) = agent_runtime("nav-and-count");
+    let env = [("XDG_RUNTIME_DIR", runtime.to_str().unwrap())];
+    let server = std::thread::spawn(move || {
+        for command in ["back", "forward", "reload"] {
+            reply_text_to_shared_request(
+                &listener,
+                serde_json::json!({"tab": 9, "command": command, "argument": ""}),
+                "ok",
+            );
+        }
+        reply_text_to_shared_request(
+            &listener,
+            serde_json::json!({"tab": 9, "command": "count", "argument": ".item"}),
+            "4",
+        );
+    });
+
+    for (args, expected_stdout) in [
+        (vec!["--browser", "agent", "--tab", "9", "back"], "✓ Back"),
+        (
+            vec!["--browser", "agent", "--tab", "9", "forward"],
+            "✓ Forward",
+        ),
+        (
+            vec!["--browser", "agent", "--tab", "9", "reload"],
+            "✓ Reloaded",
+        ),
+        (
+            vec!["--browser", "agent", "--tab", "9", "get", "count", ".item"],
+            "4",
+        ),
+    ] {
+        let out = browser_cli(&args, &env);
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap().trim(),
+            expected_stdout
+        );
+    }
+
+    server.join().unwrap();
+    std::fs::remove_dir_all(runtime).unwrap();
+}

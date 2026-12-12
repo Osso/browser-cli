@@ -1,9 +1,12 @@
 use anyhow::{Context, Result, bail};
+use base64::Engine;
+use image::ImageFormat;
+use image::codecs::jpeg::JpegEncoder;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
-use tokio::time::{Duration, timeout};
+use tokio::time::{Duration, Instant, timeout};
 
 use crate::{Command, GetCommand, TabsCommand};
 
@@ -13,8 +16,12 @@ const SHARED_SESSION_STORE_DIR: &str = "browser-cli/shared-sessions";
 const AGENT_SESSION_STORE_DIR: &str = "browser-cli/agent-sessions";
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
+const MAX_SCREENSHOT_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const ENPASS_FILL_TIMEOUT: Duration = Duration::from_secs(70);
+const WAIT_SELECTOR_TIMEOUT: Duration = Duration::from_secs(30);
+const WAIT_POLL_INTERVAL: Duration = Duration::from_millis(200);
+const SCREENSHOT_JPEG_QUALITY: u8 = 15;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SharedBackend {
@@ -81,6 +88,24 @@ fn socket_path(backend: SharedBackend, runtime_dir: Option<std::ffi::OsString>) 
     Ok(runtime_dir.join(backend.socket_relative_path()))
 }
 
+async fn send_with_limit(
+    socket: &Path,
+    request: &Request<'_>,
+    max_response_bytes: usize,
+) -> Result<serde_json::Value> {
+    let deadline = if request.command == "enpass_fill" {
+        ENPASS_FILL_TIMEOUT
+    } else {
+        IO_TIMEOUT
+    };
+    timeout(
+        deadline,
+        send_to_socket_with_limit(socket, request, max_response_bytes),
+    )
+    .await
+    .context("Shared browser socket I/O timed out")?
+}
+
 async fn send(
     backend: SharedBackend,
     tab: u64,
@@ -89,17 +114,18 @@ async fn send(
     instance: Option<&str>,
 ) -> Result<serde_json::Value> {
     let socket = socket_path(backend, std::env::var_os("XDG_RUNTIME_DIR"))?;
-    let deadline = if command == "enpass_fill" {
-        ENPASS_FILL_TIMEOUT
+    let max_response_bytes = if command == "screenshot" {
+        MAX_SCREENSHOT_RESPONSE_BYTES
     } else {
-        IO_TIMEOUT
+        MAX_RESPONSE_BYTES
     };
-    timeout(
-        deadline,
-        send_to_socket(&socket, tab, command, argument, instance),
-    )
-    .await
-    .context("Shared browser socket I/O timed out")?
+    let request = Request {
+        tab,
+        command,
+        argument,
+        instance,
+    };
+    send_with_limit(&socket, &request, max_response_bytes).await
 }
 
 pub async fn run(
@@ -133,8 +159,145 @@ pub async fn run(
             backend.flag_name()
         ),
         Command::Open { url } => open_url(backend, tab, session, &url).await,
+        Command::Screenshot { path, full } => {
+            take_screenshot(backend, tab, session, &path, full).await
+        }
+        Command::Wait { target, url, load } => {
+            wait_command(backend, tab, session, target, url, load).await
+        }
         command => run_page_command(backend, command, tab, session, json).await,
     }
+}
+
+async fn take_screenshot(
+    backend: SharedBackend,
+    tab: Option<String>,
+    session: Option<String>,
+    path: &str,
+    full: bool,
+) -> Result<()> {
+    if full {
+        bail!(
+            "--full screenshot is not supported by --browser {}",
+            backend.flag_name()
+        );
+    }
+    let (tab_id, instance) = resolve_tab(backend, tab, session).await?;
+    let result = send(backend, tab_id, "screenshot", "", instance.as_deref()).await?;
+    let encoded = result
+        .as_str()
+        .context("Shared browser screenshot response is not text")?;
+    let jpeg = transcode_base64_png_to_jpeg(encoded)?;
+    std::fs::write(path, jpeg).with_context(|| format!("Failed to write screenshot to {path}"))?;
+    println!("✓ Screenshot saved to {path}");
+    Ok(())
+}
+
+fn transcode_base64_png_to_jpeg(encoded: &str) -> Result<Vec<u8>> {
+    let png_bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded.trim())
+        .context("Invalid base64 screenshot payload")?;
+    let dynamic = image::load_from_memory_with_format(&png_bytes, ImageFormat::Png)
+        .context("Failed to decode screenshot PNG")?;
+    let rgb = dynamic.to_rgb8();
+    let mut jpeg = Vec::new();
+    let mut encoder = JpegEncoder::new_with_quality(&mut jpeg, SCREENSHOT_JPEG_QUALITY);
+    encoder
+        .encode_image(&rgb)
+        .context("Failed to encode screenshot as JPEG")?;
+    Ok(jpeg)
+}
+
+struct PollTarget<'a> {
+    socket: &'a Path,
+    tab_id: u64,
+    instance: Option<&'a str>,
+}
+
+struct PollOptions {
+    limit: Duration,
+    interval: Duration,
+}
+
+async fn wait_command(
+    backend: SharedBackend,
+    tab: Option<String>,
+    session: Option<String>,
+    target: Option<String>,
+    url: Option<String>,
+    load: Option<String>,
+) -> Result<()> {
+    if url.is_some() {
+        bail!(
+            "URL wait is not supported by --browser {}",
+            backend.flag_name()
+        );
+    }
+    if load.is_some() {
+        bail!(
+            "Load state wait is not supported by --browser {}",
+            backend.flag_name()
+        );
+    }
+    let Some(target) = target else {
+        bail!(
+            "wait requires milliseconds or a CSS selector for --browser {}",
+            backend.flag_name()
+        );
+    };
+    if let Ok(ms) = target.parse::<u64>() {
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+        println!("✓ Waited {ms}ms");
+        return Ok(());
+    }
+    let (tab_id, instance) = resolve_tab(backend, tab, session).await?;
+    let socket = socket_path(backend, std::env::var_os("XDG_RUNTIME_DIR"))?;
+    let poll_target = PollTarget {
+        socket: &socket,
+        tab_id,
+        instance: instance.as_deref(),
+    };
+    let options = PollOptions {
+        limit: WAIT_SELECTOR_TIMEOUT,
+        interval: WAIT_POLL_INTERVAL,
+    };
+    wait_for_selector(&poll_target, &target, options).await?;
+    println!("✓ Element found");
+    Ok(())
+}
+
+async fn wait_for_selector(
+    target: &PollTarget<'_>,
+    selector: &str,
+    options: PollOptions,
+) -> Result<()> {
+    let deadline = Instant::now() + options.limit;
+    let request = Request {
+        tab: target.tab_id,
+        command: "count",
+        argument: selector,
+        instance: target.instance,
+    };
+    loop {
+        let result = send_with_limit(target.socket, &request, MAX_RESPONSE_BYTES).await?;
+        if parse_element_count(&result)? > 0 {
+            return Ok(());
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            bail!("Timed out waiting for selector: {selector}");
+        }
+        tokio::time::sleep(options.interval.min(remaining)).await;
+    }
+}
+
+fn parse_element_count(result: &serde_json::Value) -> Result<u64> {
+    let text = result
+        .as_str()
+        .context("Shared browser count response is not text")?;
+    text.trim()
+        .parse::<u64>()
+        .context("Shared browser returned an invalid element count")
 }
 
 async fn open_url(
@@ -231,24 +394,50 @@ async fn run_page_command(
     let (tab_id, instance) = resolve_tab(backend, tab, session).await?;
     let (name, argument) = command_request(backend, command)?;
     let result = send(backend, tab_id, name, &argument, instance.as_deref()).await?;
+    print_page_result(name, &result, json)
+}
+
+fn print_page_result(name: &str, result: &serde_json::Value, json: bool) -> Result<()> {
     if name == "enpass_fill" {
         if result.as_str() != Some("filled") {
             bail!("Enpass fill was not confirmed");
         }
         println!("✓ Enpass fill completed");
-    } else if matches!(name, "fill" | "type") {
+        return Ok(());
+    }
+    if matches!(name, "fill" | "type") {
         println!("✓ {name}");
-    } else {
-        let text = result
+        return Ok(());
+    }
+    if let Some(label) = navigation_label(name) {
+        let _ = result
             .as_str()
             .context("Shared browser response result is not text")?;
-        if json && matches!(name, "title" | "url") {
-            println!("{}", serde_json::json!({(name): text}));
-        } else {
-            println!("{text}");
-        }
+        println!("✓ {label}");
+        return Ok(());
+    }
+    if name == "count" {
+        println!("{}", parse_element_count(result)?);
+        return Ok(());
+    }
+    let text = result
+        .as_str()
+        .context("Shared browser response result is not text")?;
+    if json && matches!(name, "title" | "url") {
+        println!("{}", serde_json::json!({(name): text}));
+    } else {
+        println!("{text}");
     }
     Ok(())
+}
+
+fn navigation_label(command: &str) -> Option<&'static str> {
+    match command {
+        "back" => Some("Back"),
+        "forward" => Some("Forward"),
+        "reload" => Some("Reloaded"),
+        _ => None,
+    }
 }
 
 async fn list_tabs(
@@ -401,6 +590,9 @@ fn command_request(backend: SharedBackend, command: Command) -> Result<(&'static
             ("enpass_fill", enpass_argument(&origin, &username)?)
         }
         Command::Open { url } => ("open", crate::commands::open_target_url(&url)),
+        Command::Back => ("back", String::new()),
+        Command::Forward => ("forward", String::new()),
+        Command::Reload => ("reload", String::new()),
         Command::Click { selector } => ("click", selector),
         Command::Fill { selector, text } => {
             ("fill", serde_json::json!([selector, text]).to_string())
@@ -445,6 +637,7 @@ fn get_request(backend: SharedBackend, what: GetCommand) -> Result<(&'static str
         GetCommand::Url => Ok(("url", String::new())),
         GetCommand::Title => Ok(("title", String::new())),
         GetCommand::Text { selector } => Ok(("text", selector.unwrap_or_default())),
+        GetCommand::Count { selector } => Ok(("count", selector)),
         _ => bail!(
             "Command is not supported by --browser {}",
             backend.flag_name()
@@ -452,12 +645,27 @@ fn get_request(backend: SharedBackend, what: GetCommand) -> Result<(&'static str
     }
 }
 
+#[cfg(test)]
 async fn send_to_socket(
-    socket: &PathBuf,
+    socket: &Path,
     tab: u64,
     command: &str,
     argument: &str,
     instance: Option<&str>,
+) -> Result<serde_json::Value> {
+    let request = Request {
+        tab,
+        command,
+        argument,
+        instance,
+    };
+    send_to_socket_with_limit(socket, &request, MAX_RESPONSE_BYTES).await
+}
+
+async fn send_to_socket_with_limit(
+    socket: &Path,
+    request: &Request<'_>,
+    max_response_bytes: usize,
 ) -> Result<serde_json::Value> {
     let mut stream = UnixStream::connect(socket).await.with_context(|| {
         format!(
@@ -465,20 +673,15 @@ async fn send_to_socket(
             socket.display()
         )
     })?;
-    let request = serde_json::to_vec(&Request {
-        tab,
-        command,
-        argument,
-        instance,
-    })?;
-    if request.len() + 1 > MAX_REQUEST_BYTES {
+    let payload = serde_json::to_vec(request)?;
+    if payload.len() + 1 > MAX_REQUEST_BYTES {
         bail!("Shared browser request exceeds the message size limit");
     }
-    write_request(&mut stream, &request).await?;
-    let response = read_bounded_line(&mut stream).await?;
+    write_request(&mut stream, &payload).await?;
+    let response = read_bounded_line(&mut stream, max_response_bytes).await?;
     let response: Response = serde_json::from_slice(&response)
         .map_err(|_| anyhow::anyhow!("Shared browser returned invalid JSON"))?;
-    response_result(command, response)
+    response_result(request.command, response)
 }
 
 /// Writes one newline-terminated request and closes the write side.
@@ -513,8 +716,8 @@ fn response_result(command: &str, response: Response) -> Result<serde_json::Valu
     bail!("Shared browser command failed")
 }
 
-async fn read_bounded_line(stream: &mut UnixStream) -> Result<Vec<u8>> {
-    let mut reader = BufReader::new(stream).take((MAX_RESPONSE_BYTES + 1) as u64);
+async fn read_bounded_line(stream: &mut UnixStream, max_bytes: usize) -> Result<Vec<u8>> {
+    let mut reader = BufReader::new(stream).take((max_bytes + 1) as u64);
     let mut response = Vec::new();
     let bytes_read = reader
         .read_until(b'\n', &mut response)
@@ -522,12 +725,12 @@ async fn read_bounded_line(stream: &mut UnixStream) -> Result<Vec<u8>> {
         .context("Failed to read shared browser response")?;
     if response.last() == Some(&b'\n') {
         response.pop();
-        if response.len() > MAX_RESPONSE_BYTES {
+        if response.len() > max_bytes {
             bail!("Shared browser response exceeds the message size limit");
         }
         return Ok(response);
     }
-    if bytes_read > MAX_RESPONSE_BYTES {
+    if bytes_read > max_bytes {
         bail!("Shared browser response exceeds the message size limit");
     }
     bail!("Shared browser closed the socket before completing its response")
@@ -561,7 +764,9 @@ mod tests {
         let listener = UnixListener::bind(&socket).unwrap();
         let server = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
-            let request = read_bounded_line(&mut stream).await.unwrap();
+            let request = read_bounded_line(&mut stream, MAX_RESPONSE_BYTES)
+                .await
+                .unwrap();
             let request: Value = serde_json::from_slice(&request).unwrap();
             assert_eq!(request["tab"], 0);
             assert_eq!(request["command"], "list");
@@ -581,7 +786,9 @@ mod tests {
         let listener = UnixListener::bind(&socket).unwrap();
         let server = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
-            let _request = read_bounded_line(&mut stream).await.unwrap();
+            let _request = read_bounded_line(&mut stream, MAX_RESPONSE_BYTES)
+                .await
+                .unwrap();
             stream
                 .write_all(&vec![b'x'; MAX_RESPONSE_BYTES + 1])
                 .await
@@ -601,7 +808,9 @@ mod tests {
         let listener = UnixListener::bind(&socket).unwrap();
         let server = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
-            let _request = read_bounded_line(&mut stream).await.unwrap();
+            let _request = read_bounded_line(&mut stream, MAX_RESPONSE_BYTES)
+                .await
+                .unwrap();
             stream
                 .write_all(b"{\"ok\":false,\"error\":\"tab is protected\"}\n")
                 .await
@@ -713,5 +922,57 @@ mod tests {
             let pair: serde_json::Value = serde_json::from_str(&argument).unwrap();
             assert_eq!(pair.as_array().unwrap().len(), 2);
         }
+    }
+
+    #[test]
+    fn transcode_base64_png_to_jpeg_handles_rgba_and_produces_valid_jpeg() {
+        let rgba = image::RgbaImage::from_pixel(4, 3, image::Rgba([200, 40, 10, 255]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(rgba)
+            .write_to(&mut png, ImageFormat::Png)
+            .unwrap();
+        let encoded = base64::engine::general_purpose::STANDARD.encode(png.into_inner());
+        let jpeg = transcode_base64_png_to_jpeg(&encoded).unwrap();
+        assert_eq!(&jpeg[..2], &[0xFF, 0xD8]);
+        let decoded = image::load_from_memory_with_format(&jpeg, ImageFormat::Jpeg).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (4, 3));
+    }
+
+    #[tokio::test]
+    async fn wait_for_selector_times_out_when_count_stays_zero() {
+        let (directory, socket) = temporary_socket();
+        let listener = UnixListener::bind(&socket).unwrap();
+        let server = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let request = read_bounded_line(&mut stream, MAX_RESPONSE_BYTES)
+                    .await
+                    .unwrap();
+                let request: Value = serde_json::from_slice(&request).unwrap();
+                assert_eq!(request["command"], "count");
+                assert_eq!(request["argument"], "#missing");
+                stream
+                    .write_all(b"{\"ok\":true,\"result\":\"0\"}\n")
+                    .await
+                    .unwrap();
+            }
+        });
+        let target = PollTarget {
+            socket: &socket,
+            tab_id: 9,
+            instance: Some("inst-1"),
+        };
+        let error = wait_for_selector(
+            &target,
+            "#missing",
+            PollOptions {
+                limit: Duration::from_millis(60),
+                interval: Duration::from_millis(20),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("Timed out waiting for selector"));
+        server.abort();
+        std::fs::remove_dir_all(directory).unwrap();
     }
 }
