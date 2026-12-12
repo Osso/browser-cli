@@ -83,7 +83,7 @@ The named session is an independent persistent WebDriver session. A WPE session 
 
 Use `--browser shared` or `--browser agent` to send commands over the current user's Unix socket. `--browser shared` connects to `$XDG_RUNTIME_DIR/browser/shared-tab.sock` (the full browser). `--browser agent` uses the same protocol on `$XDG_RUNTIME_DIR/browser-agent/shared-tab.sock` (the agent build, where every regular tab is a CLI target). Both backends require an absolute `XDG_RUNTIME_DIR` and never fall back to Chromium.
 
-`--browser` defaults to `$BROWSER_CLI_BROWSER` and falls back to `chromium` when unset. Invalid values fail CLI parsing. Set `BROWSER_CLI_BROWSER=agent` to make the agent build the default backend on a host.
+Backend precedence is `--browser` > `$BROWSER_CLI_BROWSER` > `~/.config/environment.d/70-browser-cli.conf` > `chromium` (used when the file is absent). The file must contain a single plain `BROWSER_CLI_BROWSER=shared` assignment (replace `shared` with the backend name); it is not shell-parsed. Without a `--browser` or `$BROWSER_CLI_BROWSER` override, a malformed or unreadable config file is an error. Invalid backend values fail CLI parsing.
 
 `tabs list` and `tabs new [URL]` need no selector. `tabs new` opens a blank tab if you omit the URL. It rejects `--tab`. With `--session KEY`, it binds the key to the new tab. `tabs close` is not supported.
 

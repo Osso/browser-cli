@@ -30,14 +30,10 @@ enum BrowserKind {
 #[command(name = "browser-cli")]
 #[command(about = "Browser automation via Chromium CDP, WPE WebDriver, or a shared browser daemon")]
 struct Cli {
-    /// Browser automation backend. Defaults to $BROWSER_CLI_BROWSER.
-    #[arg(
-        long,
-        value_enum,
-        env = "BROWSER_CLI_BROWSER",
-        default_value_t = BrowserKind::Chromium
-    )]
-    browser: BrowserKind,
+    /// Browser automation backend. Defaults to $BROWSER_CLI_BROWSER, then
+    /// ~/.config/environment.d/70-browser-cli.conf, then chromium.
+    #[arg(long, value_enum, env = "BROWSER_CLI_BROWSER")]
+    browser: Option<BrowserKind>,
 
     /// Local browser driver port (CDP for Chromium; required for WPE)
     #[arg(long)]
@@ -329,22 +325,48 @@ fn selected_tab(
     )
 }
 
+fn read_browser_default() -> Result<BrowserKind> {
+    let home = std::env::home_dir().context("Cannot locate home directory for browser default")?;
+    let path = home.join(".config/environment.d/70-browser-cli.conf");
+    let config = match std::fs::read_to_string(&path) {
+        Ok(config) => config,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(BrowserKind::default());
+        }
+        Err(error) => return Err(error).with_context(|| format!("Cannot read {}", path.display())),
+    };
+    config
+        .trim()
+        .strip_prefix("BROWSER_CLI_BROWSER=")
+        .and_then(|value| BrowserKind::from_str(value, false).ok())
+        .with_context(|| {
+            format!(
+                "Expected BROWSER_CLI_BROWSER=<backend> in {}",
+                path.display()
+            )
+        })
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    let backend = match cli.browser {
+        Some(backend) => backend,
+        None => read_browser_default()?,
+    };
     if matches!(cli.command, Command::EnpassFill { .. })
-        && !matches!(cli.browser, BrowserKind::Shared | BrowserKind::Agent)
+        && !matches!(backend, BrowserKind::Shared | BrowserKind::Agent)
     {
         bail!("enpass-fill requires --browser shared");
     }
-    if matches!(cli.browser, BrowserKind::Wpe) {
+    if matches!(backend, BrowserKind::Wpe) {
         let session = cli
             .session
             .or_else(|| std::env::var("BROWSER_CLI_SESSION").ok());
         let port = cli.port.context("--port is required for --browser wpe")?;
         return wpe::run(cli.command, port, session, cli.tab, cli.json).await;
     }
-    if let Some(backend) = shared_backend(cli.browser) {
+    if let Some(backend) = shared_backend(backend) {
         let (tab, session) = match selected_tab(cli.tab, cli.session)? {
             Some(tab_target::TabSelector::Tab(tab)) => (Some(tab), None),
             Some(tab_target::TabSelector::Session(session)) => (None, Some(session)),

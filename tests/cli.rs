@@ -20,6 +20,7 @@ fn browser_cli(args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_browser-cli"));
     command
         .args(args)
+        .env("HOME", env!("CARGO_MANIFEST_DIR"))
         .env_remove("BROWSER_CLI_BROWSER")
         .env_remove("BROWSER_CLI_TAB")
         .env_remove("BROWSER_CLI_SESSION");
@@ -884,6 +885,77 @@ fn browser_env_selects_default_backend_documents_help_and_rejects_invalid_values
     let rows: serde_json::Value = serde_json::from_slice(&env_agent.stdout).unwrap();
     assert_eq!(rows[0]["id"], "8");
     server.join().unwrap();
+    std::fs::remove_dir_all(runtime).unwrap();
+}
+
+#[test]
+fn browser_config_file_provides_default_backend_below_flag_and_env() {
+    let (runtime, listener) = shared_runtime("default-backend");
+    let home = runtime.join("home");
+    let state = runtime.join("state");
+    let config_file = home.join(".config/environment.d/70-browser-cli.conf");
+    std::fs::create_dir_all(config_file.parent().unwrap()).unwrap();
+    let url = "https://example.invalid/start";
+    let server = std::thread::spawn(move || {
+        reply_to_shared_request(
+            &listener,
+            serde_json::json!({"tab": 0, "command": "new", "argument": url}),
+            serde_json::json!({"id": 10, "title": "", "url": url, "loaded": false, "instance": "daemon-1"}),
+        );
+    });
+    let base = [
+        ("HOME", home.to_str().unwrap()),
+        ("XDG_RUNTIME_DIR", runtime.to_str().unwrap()),
+        ("XDG_STATE_HOME", state.to_str().unwrap()),
+        ("PATH", ""),
+    ];
+    let open_args = ["--session", "default", "--port", "1", "open", url];
+
+    // Missing file: unchanged Chromium default, and no browser can launch
+    // with port 1 and an empty PATH.
+    let missing = browser_cli(&open_args, &base);
+    assert!(!missing.status.success());
+    let missing_err = String::from_utf8(missing.stderr).unwrap();
+    assert!(
+        missing_err.contains("Chrome not found in PATH"),
+        "{missing_err}"
+    );
+
+    std::fs::write(&config_file, "BROWSER_CLI_BROWSER=shared\n").unwrap();
+    let mut overrides = base.to_vec();
+    overrides.push(("BROWSER_CLI_BROWSER", "wpe"));
+    let env_wins = browser_cli(&["tabs", "list"], &overrides);
+    assert!(!env_wins.status.success());
+    assert!(
+        String::from_utf8_lossy(&env_wins.stderr).contains("--port is required for --browser wpe")
+    );
+    let flag_wins = browser_cli(&["--browser", "agent", "tabs", "list"], &overrides);
+    assert!(!flag_wins.status.success());
+    assert!(String::from_utf8_lossy(&flag_wins.stderr).contains("browser-agent/shared-tab.sock"));
+
+    // Neither flag nor env: the file selects the shared backend.
+    let from_file = browser_cli(&open_args, &base);
+    assert!(
+        from_file.status.success(),
+        "{}",
+        String::from_utf8_lossy(&from_file.stderr)
+    );
+    assert_eq!(String::from_utf8(from_file.stdout).unwrap().trim(), url);
+    server.join().unwrap();
+
+    for malformed in [
+        "BROWSER_CLI_BROWSER=shared\nBROWSER_CLI_BROWSER=wpe\n",
+        "BROWSER_CLI_BROWSER=\n",
+        "BROWSER_CLI_BROWSER=bogus\n",
+        "OTHER=1\n",
+    ] {
+        std::fs::write(&config_file, malformed).unwrap();
+        let output = browser_cli(&open_args, &base);
+        assert!(!output.status.success(), "{malformed:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains("70-browser-cli.conf"), "{stderr}");
+        assert!(stderr.contains("BROWSER_CLI_BROWSER"), "{stderr}");
+    }
     std::fs::remove_dir_all(runtime).unwrap();
 }
 
