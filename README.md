@@ -1,6 +1,6 @@
 # browser-cli
 
-Browser automation CLI using Chromium through Chrome DevTools Protocol or explicitly selected WPE through W3C WebDriver. It does not require Node.js or Playwright.
+By default, `browser-cli` controls Agent tabs in the running [full browser](#shared-browser-daemon). It also supports the standalone agent daemon, Chromium CDP and WPE WebDriver. It does not require Node.js or Playwright.
 
 ## Installation
 
@@ -21,11 +21,9 @@ sudo mv browser-cli /usr/local/bin/
 cargo install --git https://github.com/Osso/browser-cli
 ```
 
-## Prerequisites
+## Chromium prerequisites (`--browser chromium` only)
 
-`browser-cli` connects to an existing Chrome/Chromium instance with remote
-debugging enabled when one is available. If none is listening, it starts the
-browser itself without an extra startup tab. To start one manually:
+With `--browser chromium`, the CLI connects to an existing instance with remote debugging enabled. If none is listening, `open` with `--session` starts Chromium. To start it manually:
 
 ```bash
 google-chrome-stable --remote-debugging-port=9222
@@ -47,7 +45,7 @@ When `browser-cli` starts a browser itself, it uses
 `--user-data-dir PATH` option to select another profile:
 
 ```bash
-browser-cli --user-data-dir ~/.local/share/browser-cli/profile open https://example.com
+browser-cli --browser chromium --session research --user-data-dir ~/.local/share/browser-cli/profile open https://example.com
 ```
 
 Remote debugging exposes the connected profile's authenticated browser state
@@ -92,7 +90,6 @@ Page commands need a numeric `--tab <id>` or a session binding created with `ope
 When `open <url>` runs with `--session KEY` (or `$BROWSER_CLI_SESSION`) and no live binding exists (unbound, closed tab, or changed daemon instance), it creates a new tab with the normalized URL, binds the session to it, and prints the opened URL. When a live binding exists, `open <url>` navigates the bound tab. `open` without `--tab` or `--session` stays an error.
 
 ```bash
-export BROWSER_CLI_BROWSER=agent
 browser-cli tabs list
 browser-cli --json tabs list
 browser-cli --json tabs new https://example.com
@@ -176,15 +173,15 @@ Feature/source commit `34b850125ba037d411f2e4abde330cda3706e6d2` was pushed to r
 
 Fresh terminal-principal smoke used PID `1478667`, start time `151617732`, and TTY `34816`. The first exact `browser:citi` fill returned `Locked`; browser-cli requested that exact leaf unlock once, approval/unlock was recorded, and one retry succeeded with only `Filled 2 credential fields` printed. No sign-in or submit occurred; the browser was navigated to `example.com` afterward to clear the form. The broker remained active as PID `3373670` with `NRestarts 0`.
 
-## Usage
+## Chromium usage
 
 ### Tab selection (required)
 
 Every page command acts on one explicit tab, so concurrent agents never drive each other's tabs. Without a selector, commands fail.
 
 ```bash
-browser-cli --session <key> open https://example.com   # or BROWSER_CLI_SESSION=<key>
-browser-cli --tab <targetId> get url                     # or BROWSER_CLI_TAB=<targetId>
+browser-cli --browser chromium --session <key> open https://example.com   # or BROWSER_CLI_SESSION=<key>
+browser-cli --browser chromium --tab <targetId> get url                     # or BROWSER_CLI_TAB=<targetId>
 ```
 
 - `--session` binds the key to its own background tab, stored in `$XDG_STATE_HOME/browser-cli/sessions` (default `~/.local/state/...`). Only `open` creates that tab, directly at the requested URL; it also replaces a tab that was closed. Every other page command on a session without a live tab fails with `session '<key>' has no tab; run 'open <url>' first` and creates nothing.
