@@ -952,15 +952,17 @@ fn browser_config_file_provides_default_backend_below_flag_and_env() {
     std::fs::create_dir_all(config_file.parent().unwrap()).unwrap();
     let url = "https://example.invalid/start";
     let url2 = "https://example.invalid/second";
+    let created = serde_json::json!({"id": 10, "title": "", "url": url, "loaded": false, "instance": "daemon-1"});
     let server = std::thread::spawn(move || {
         // Bare (no flag, no env, no config file): compiled default `browser`
         // must hit the same fake socket as the configured case below.
         reply_to_browser_request(
             &listener,
             serde_json::json!({"tab": 0, "command": "new", "argument": url}),
-            serde_json::json!({"id": 10, "title": "", "url": url, "loaded": false, "instance": "daemon-1"}),
+            created,
         );
-        // Config-file case (BROWSER_CLI_BROWSER=browser): same request.
+        // Config-file case uses a fresh session key, so it also creates via
+        // `new` on the same socket.
         reply_to_browser_request(
             &listener,
             serde_json::json!({"tab": 0, "command": "new", "argument": url2}),
@@ -997,8 +999,9 @@ fn browser_config_file_provides_default_backend_below_flag_and_env() {
     assert!(!flag_wins.status.success());
     assert!(String::from_utf8_lossy(&flag_wins.stderr).contains("browser-agent/shared-tab.sock"));
 
-    // Neither flag nor env: the file selects the `browser` backend.
-    let open_args2 = ["--session", "default", "open", url2];
+    // Neither flag nor env: the file selects the `browser` backend. A fresh
+    // session key avoids the live binding created by the bare case above.
+    let open_args2 = ["--session", "configured", "open", url2];
     let from_file = browser_cli(&open_args2, &base);
     assert!(
         from_file.status.success(),
