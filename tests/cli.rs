@@ -72,16 +72,16 @@ fn wpe_unsupported_commands_do_not_fall_back_to_cdp() {
 }
 
 #[test]
-fn shared_browser_requires_a_selected_target_for_page_commands() {
+fn browser_browser_requires_a_selected_target_for_page_commands() {
     for args in [
-        vec!["--browser", "shared", "get", "url"],
-        vec!["--browser", "shared", "--session", "agent", "get", "url"],
+        vec!["--browser", "browser", "get", "url"],
+        vec!["--browser", "browser", "--session", "agent", "get", "url"],
     ] {
         let output = browser_cli(&args, &[("XDG_RUNTIME_DIR", "/tmp"), ("HOME", "/tmp")]);
         assert!(!output.status.success());
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert!(
-            stderr.contains("Shared session has no tab")
+            stderr.contains("Browser session has no tab")
                 || stderr.contains("Pass --tab <id> or --session"),
             "{stderr}"
         );
@@ -89,9 +89,9 @@ fn shared_browser_requires_a_selected_target_for_page_commands() {
 }
 
 #[test]
-fn shared_list_returns_existing_cli_json_fields_without_a_selector() {
+fn browser_list_returns_existing_cli_json_fields_without_a_selector() {
     let runtime =
-        std::env::temp_dir().join(format!("browser-cli-shared-list-{}", std::process::id()));
+        std::env::temp_dir().join(format!("browser-cli-browser-list-{}", std::process::id()));
     let socket_dir = runtime.join("browser");
     std::fs::create_dir_all(&socket_dir).unwrap();
     std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -116,7 +116,7 @@ fn shared_list_returns_existing_cli_json_fields_without_a_selector() {
         reader.into_inner().write_all(b"{\"ok\":true,\"result\":\"[{\\\"id\\\":9,\\\"title\\\":\\\"Example\\\",\\\"url\\\":\\\"https://example.com\\\",\\\"loaded\\\":true,\\\"instance\\\":\\\"daemon-1\\\"}]\"}\n").unwrap();
     });
     let output = browser_cli(
-        &["--browser", "shared", "--json", "tabs", "list"],
+        &["--browser", "browser", "--json", "tabs", "list"],
         &[("XDG_RUNTIME_DIR", runtime.to_str().unwrap())],
     );
     assert!(
@@ -130,7 +130,7 @@ fn shared_list_returns_existing_cli_json_fields_without_a_selector() {
         serde_json::json!([{"id":"9","title":"Example","url":"https://example.com","selected":false}])
     );
     let human = browser_cli(
-        &["--browser", "shared", "tabs", "list"],
+        &["--browser", "browser", "tabs", "list"],
         &[("XDG_RUNTIME_DIR", runtime.to_str().unwrap())],
     );
     server.join().unwrap();
@@ -142,15 +142,15 @@ fn shared_list_returns_existing_cli_json_fields_without_a_selector() {
     std::fs::remove_dir_all(runtime).unwrap();
 }
 
-fn reply_to_shared_request(
+fn reply_to_browser_request(
     listener: &UnixListener,
     expected: serde_json::Value,
     result: serde_json::Value,
 ) {
-    reply_text_to_shared_request(listener, expected, &result.to_string());
+    reply_text_to_browser_request(listener, expected, &result.to_string());
 }
 
-fn reply_text_to_shared_request(
+fn reply_text_to_browser_request(
     listener: &UnixListener,
     expected: serde_json::Value,
     result: &str,
@@ -166,25 +166,28 @@ fn reply_text_to_shared_request(
 }
 
 #[test]
-fn shared_tabs_new_sends_url_or_empty_argument_and_prints_the_created_tab() {
-    let (runtime, listener) = shared_runtime("new");
+fn browser_tabs_new_sends_url_or_empty_argument_and_prints_the_created_tab() {
+    let (runtime, listener) = browser_runtime("new");
     let env = [("XDG_RUNTIME_DIR", runtime.to_str().unwrap())];
     let url = "https://example.com/path";
     let row = serde_json::json!({"id":42,"title":"Example","url":url,"loaded":true,"instance":"daemon-1"});
     let expected = row.clone();
     let server = std::thread::spawn(move || {
-        reply_to_shared_request(
+        reply_to_browser_request(
             &listener,
             serde_json::json!({"tab":0,"command":"new","argument":url}),
             row,
         );
-        reply_to_shared_request(
+        reply_to_browser_request(
             &listener,
             serde_json::json!({"tab":0,"command":"new","argument":""}),
             serde_json::json!({"id":43,"title":"","url":"about:blank","loaded":false,"instance":"daemon-1"}),
         );
     });
-    let opened = browser_cli(&["--browser", "shared", "--json", "tabs", "new", url], &env);
+    let opened = browser_cli(
+        &["--browser", "browser", "--json", "tabs", "new", url],
+        &env,
+    );
     assert!(
         opened.status.success(),
         "{}",
@@ -194,7 +197,7 @@ fn shared_tabs_new_sends_url_or_empty_argument_and_prints_the_created_tab() {
         serde_json::from_slice::<serde_json::Value>(&opened.stdout).unwrap(),
         expected
     );
-    let blank = browser_cli(&["--browser", "shared", "tabs", "new"], &env);
+    let blank = browser_cli(&["--browser", "browser", "tabs", "new"], &env);
     assert!(
         blank.status.success(),
         "{}",
@@ -209,8 +212,8 @@ fn shared_tabs_new_sends_url_or_empty_argument_and_prints_the_created_tab() {
 }
 
 #[test]
-fn shared_tabs_new_normalizes_hosts_and_binds_the_session() {
-    let (runtime, listener) = shared_runtime("new-session");
+fn browser_tabs_new_normalizes_hosts_and_binds_the_session() {
+    let (runtime, listener) = browser_runtime("new-session");
     let env = [
         ("XDG_RUNTIME_DIR", runtime.to_str().unwrap()),
         ("XDG_STATE_HOME", runtime.to_str().unwrap()),
@@ -219,12 +222,12 @@ fn shared_tabs_new_normalizes_hosts_and_binds_the_session() {
         let url = "https://example.com/path";
         let tab =
             serde_json::json!({"id":17,"title":"","url":url,"loaded":false,"instance":"daemon-2"});
-        reply_to_shared_request(
+        reply_to_browser_request(
             &listener,
             serde_json::json!({"tab":0,"command":"new","argument":url}),
             tab.clone(),
         );
-        reply_to_shared_request(
+        reply_to_browser_request(
             &listener,
             serde_json::json!({"tab":0,"command":"list","argument":""}),
             serde_json::json!([tab]),
@@ -233,7 +236,7 @@ fn shared_tabs_new_normalizes_hosts_and_binds_the_session() {
     let opened = browser_cli(
         &[
             "--browser",
-            "shared",
+            "browser",
             "--session",
             "work",
             "tabs",
@@ -254,7 +257,7 @@ fn shared_tabs_new_normalizes_hosts_and_binds_the_session() {
     let listed = browser_cli(
         &[
             "--browser",
-            "shared",
+            "browser",
             "--session",
             "work",
             "--json",
@@ -276,9 +279,9 @@ fn shared_tabs_new_normalizes_hosts_and_binds_the_session() {
 }
 
 #[test]
-fn shared_tabs_new_rejects_tab_before_connecting() {
+fn browser_tabs_new_rejects_tab_before_connecting() {
     let output = browser_cli(
-        &["--browser", "shared", "--tab", "9", "tabs", "new"],
+        &["--browser", "browser", "--tab", "9", "tabs", "new"],
         &[("XDG_RUNTIME_DIR", "relative")],
     );
     assert!(!output.status.success());
@@ -289,9 +292,9 @@ fn shared_tabs_new_rejects_tab_before_connecting() {
 }
 
 #[test]
-fn shared_json_get_title_and_url_match_chromium_field_output() {
+fn browser_json_get_title_and_url_match_chromium_field_output() {
     let runtime =
-        std::env::temp_dir().join(format!("browser-cli-shared-json-{}", std::process::id()));
+        std::env::temp_dir().join(format!("browser-cli-browser-json-{}", std::process::id()));
     let socket_dir = runtime.join("browser");
     std::fs::create_dir_all(&socket_dir).unwrap();
     std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -310,7 +313,7 @@ fn shared_json_get_title_and_url_match_chromium_field_output() {
     });
     for (field, result) in [("title", "Example"), ("url", "https://example.com")] {
         let output = browser_cli(
-            &["--browser", "shared", "--tab", "9", "--json", "get", field],
+            &["--browser", "browser", "--tab", "9", "--json", "get", field],
             &[("XDG_RUNTIME_DIR", runtime.to_str().unwrap())],
         );
         assert!(
@@ -326,9 +329,11 @@ fn shared_json_get_title_and_url_match_chromium_field_output() {
 }
 
 #[test]
-fn shared_session_binding_sends_instance_and_rejects_stale_instance_after_restart() {
-    let runtime =
-        std::env::temp_dir().join(format!("browser-cli-shared-session-{}", std::process::id()));
+fn browser_session_binding_sends_instance_and_rejects_stale_instance_after_restart() {
+    let runtime = std::env::temp_dir().join(format!(
+        "browser-cli-browser-session-{}",
+        std::process::id()
+    ));
     let socket_dir = runtime.join("browser");
     let state = runtime.join("state");
     std::fs::create_dir_all(&socket_dir).unwrap();
@@ -374,7 +379,7 @@ fn shared_session_binding_sends_instance_and_rejects_stale_instance_after_restar
     let switched = browser_cli(
         &[
             "--browser",
-            "shared",
+            "browser",
             "--session",
             "agent",
             "tabs",
@@ -389,7 +394,7 @@ fn shared_session_binding_sends_instance_and_rejects_stale_instance_after_restar
         String::from_utf8_lossy(&switched.stderr)
     );
     let page = browser_cli(
-        &["--browser", "shared", "--session", "agent", "get", "url"],
+        &["--browser", "browser", "--session", "agent", "get", "url"],
         &env,
     );
     assert!(
@@ -402,24 +407,24 @@ fn shared_session_binding_sends_instance_and_rejects_stale_instance_after_restar
         "https://b.example"
     );
     let after_restart = browser_cli(
-        &["--browser", "shared", "--session", "agent", "get", "url"],
+        &["--browser", "browser", "--session", "agent", "get", "url"],
         &env,
     );
     assert!(!after_restart.status.success());
     assert_eq!(
         String::from_utf8(after_restart.stderr).unwrap().trim(),
-        "Error: Shared browser command failed"
+        "Error: Browser command failed"
     );
     server.join().unwrap();
     std::fs::remove_dir_all(runtime).unwrap();
 }
 
 #[test]
-fn shared_tabs_list_and_switch_reject_conflicting_selectors_before_connecting() {
+fn browser_tabs_list_and_switch_reject_conflicting_selectors_before_connecting() {
     for args in [
         vec![
             "--browser",
-            "shared",
+            "browser",
             "--tab",
             "9",
             "--session",
@@ -429,7 +434,7 @@ fn shared_tabs_list_and_switch_reject_conflicting_selectors_before_connecting() 
         ],
         vec![
             "--browser",
-            "shared",
+            "browser",
             "--tab",
             "9",
             "--session",
@@ -451,23 +456,23 @@ fn shared_tabs_list_and_switch_reject_conflicting_selectors_before_connecting() 
 }
 
 #[test]
-fn shared_browser_rejects_unsupported_commands_without_fallback() {
+fn browser_browser_rejects_unsupported_commands_without_fallback() {
     let output = browser_cli(
-        &["--browser", "shared", "--tab", "9", "eval", "1"],
+        &["--browser", "browser", "--tab", "9", "eval", "1"],
         &[("XDG_RUNTIME_DIR", "/tmp")],
     );
     assert!(!output.status.success());
     assert!(
         String::from_utf8(output.stderr)
             .unwrap()
-            .contains("not supported by --browser shared")
+            .contains("not supported by --browser browser")
     );
 }
 
 #[test]
-fn shared_fill_and_type_send_json_pairs_without_echoing_text() {
+fn browser_fill_and_type_send_json_pairs_without_echoing_text() {
     let runtime =
-        std::env::temp_dir().join(format!("browser-cli-shared-input-{}", std::process::id()));
+        std::env::temp_dir().join(format!("browser-cli-browser-input-{}", std::process::id()));
     let socket_dir = runtime.join("browser");
     std::fs::create_dir_all(&socket_dir).unwrap();
     std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -497,7 +502,7 @@ fn shared_fill_and_type_send_json_pairs_without_echoing_text() {
         ("type", "#search", "private-query"),
     ] {
         let output = browser_cli(
-            &["--browser", "shared", "--tab", "9", verb, selector, text],
+            &["--browser", "browser", "--tab", "9", verb, selector, text],
             &[("XDG_RUNTIME_DIR", runtime.to_str().unwrap())],
         );
         assert!(
@@ -515,7 +520,7 @@ fn shared_fill_and_type_send_json_pairs_without_echoing_text() {
 
 fn backend_runtime(name: &str, socket_subdir: &str) -> (std::path::PathBuf, UnixListener) {
     let runtime =
-        std::env::temp_dir().join(format!("browser-cli-shared-{name}-{}", std::process::id()));
+        std::env::temp_dir().join(format!("browser-cli-browser-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&runtime);
     let socket_dir = runtime.join(socket_subdir);
     std::fs::create_dir_all(&socket_dir).unwrap();
@@ -524,7 +529,7 @@ fn backend_runtime(name: &str, socket_subdir: &str) -> (std::path::PathBuf, Unix
     (runtime, listener)
 }
 
-fn shared_runtime(name: &str) -> (std::path::PathBuf, UnixListener) {
+fn browser_runtime(name: &str) -> (std::path::PathBuf, UnixListener) {
     backend_runtime(name, "browser")
 }
 
@@ -545,14 +550,14 @@ fn enpass_call(
 
 #[test]
 fn enpass_fill_rejects_missing_targets_invalid_origins_and_other_backends() {
-    let (runtime, listener) = shared_runtime("enpass-reject");
+    let (runtime, listener) = browser_runtime("enpass-reject");
     let env = [
         ("XDG_RUNTIME_DIR", runtime.to_str().unwrap()),
         ("XDG_STATE_HOME", runtime.to_str().unwrap()),
     ];
     let account = "account-no-echo@example.test";
     let missing = enpass_call(
-        &["--browser", "shared"],
+        &["--browser", "browser"],
         "https://example.test",
         account,
         &env,
@@ -560,15 +565,15 @@ fn enpass_fill_rejects_missing_targets_invalid_origins_and_other_backends() {
     assert!(!missing.status.success());
     assert!(String::from_utf8_lossy(&missing.stderr).contains("Pass --tab <id> or --session"));
     let unbound = enpass_call(
-        &["--browser", "shared", "--session", "unbound"],
+        &["--browser", "browser", "--session", "unbound"],
         "https://example.test",
         account,
         &env,
     );
     assert!(!unbound.status.success());
-    assert!(String::from_utf8_lossy(&unbound.stderr).contains("Shared session has no tab"));
+    assert!(String::from_utf8_lossy(&unbound.stderr).contains("Browser session has no tab"));
     let empty_account = enpass_call(
-        &["--browser", "shared", "--tab", "9"],
+        &["--browser", "browser", "--tab", "9"],
         "https://example.test",
         "",
         &env,
@@ -588,7 +593,7 @@ fn enpass_fill_rejects_missing_targets_invalid_origins_and_other_backends() {
         assert!(!output.status.success());
         assert_eq!(
             String::from_utf8_lossy(&output.stderr).trim(),
-            "Error: enpass-fill requires --browser shared"
+            "Error: enpass-fill requires --browser browser"
         );
     }
     for origin in [
@@ -605,7 +610,7 @@ fn enpass_fill_rejects_missing_targets_invalid_origins_and_other_backends() {
         "file://localhost",
     ] {
         let output = enpass_call(
-            &["--browser", "shared", "--tab", "9"],
+            &["--browser", "browser", "--tab", "9"],
             origin,
             account,
             &env,
@@ -645,7 +650,7 @@ fn assert_enpass_request(
 
 #[test]
 fn enpass_fill_sends_exact_request_and_redacts_all_results() {
-    let (runtime, listener) = shared_runtime("enpass-response");
+    let (runtime, listener) = browser_runtime("enpass-response");
     let env = [("XDG_RUNTIME_DIR", runtime.to_str().unwrap())];
     let origin = "https://example.test:8443";
     let account = "test\"account@example.test";
@@ -668,7 +673,7 @@ fn enpass_fill_sends_exact_request_and_redacts_all_results() {
         (
             r#"{"ok":false,"error":"do-not-print"}"#,
             false,
-            "Error: Shared browser command failed",
+            "Error: Browser command failed",
         ),
         (
             r#"{"ok":true,"result":"do-not-print"}"#,
@@ -678,7 +683,7 @@ fn enpass_fill_sends_exact_request_and_redacts_all_results() {
         (
             r#"{"ok":"do-not-print","result":"filled"}"#,
             false,
-            "Error: Shared browser returned invalid JSON",
+            "Error: Browser returned invalid JSON",
         ),
     ];
     let server = std::thread::spawn(move || {
@@ -691,7 +696,7 @@ fn enpass_fill_sends_exact_request_and_redacts_all_results() {
     });
     for (_, success, message) in cases {
         let output = enpass_call(
-            &["--browser", "shared", "--tab", "9"],
+            &["--browser", "browser", "--tab", "9"],
             origin,
             account,
             &env,
@@ -712,8 +717,8 @@ fn enpass_fill_sends_exact_request_and_redacts_all_results() {
 }
 
 #[test]
-fn enpass_fill_uses_shared_session_binding_and_interactive_deadline() {
-    let (runtime, listener) = shared_runtime("enpass-session");
+fn enpass_fill_uses_browser_session_binding_and_interactive_deadline() {
+    let (runtime, listener) = browser_runtime("enpass-session");
     let state = runtime.join("state");
     let env = [
         ("XDG_RUNTIME_DIR", runtime.to_str().unwrap()),
@@ -741,7 +746,7 @@ fn enpass_fill_uses_shared_session_binding_and_interactive_deadline() {
     let switched = browser_cli(
         &[
             "--browser",
-            "shared",
+            "browser",
             "--session",
             "agent",
             "tabs",
@@ -756,7 +761,7 @@ fn enpass_fill_uses_shared_session_binding_and_interactive_deadline() {
         String::from_utf8_lossy(&switched.stderr)
     );
     let output = enpass_call(
-        &["--browser", "shared", "--session", "agent", "--json"],
+        &["--browser", "browser", "--session", "agent", "--json"],
         origin,
         account,
         &env,
@@ -778,9 +783,16 @@ fn enpass_fill_uses_shared_session_binding_and_interactive_deadline() {
 fn page_commands_without_a_tab_or_session_fail_instead_of_using_the_active_tab() {
     // Port 1 has no browser: the command must fail on selection before touching Chrome.
     for args in [
-        vec!["--port", "1", "eval", "1"],
-        vec!["--port", "1", "open", "https://example.com"],
-        vec!["--port", "1", "tabs", "close"],
+        vec!["--browser", "chromium", "--port", "1", "eval", "1"],
+        vec![
+            "--browser",
+            "chromium",
+            "--port",
+            "1",
+            "open",
+            "https://example.com",
+        ],
+        vec!["--browser", "chromium", "--port", "1", "tabs", "close"],
     ] {
         let output = browser_cli(&args, &[]);
         assert!(!output.status.success(), "{args:?} succeeded");
@@ -791,7 +803,19 @@ fn page_commands_without_a_tab_or_session_fail_instead_of_using_the_active_tab()
 
 #[test]
 fn tab_and_session_together_are_rejected() {
-    let output = browser_cli(&["--tab", "A", "--session", "s", "eval", "1"], &[]);
+    let output = browser_cli(
+        &[
+            "--browser",
+            "chromium",
+            "--tab",
+            "A",
+            "--session",
+            "s",
+            "eval",
+            "1",
+        ],
+        &[],
+    );
     assert!(!output.status.success());
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains("either --tab or --session"), "{stderr}");
@@ -802,7 +826,17 @@ fn explicit_tab_flag_overrides_the_environment_session() {
     // With the env session ignored, --tab is the selector, so `tabs switch` rejects it
     // before contacting Chrome (a session would have been rebound instead).
     let output = browser_cli(
-        &["--port", "1", "--tab", "A", "tabs", "switch", "0"],
+        &[
+            "--browser",
+            "chromium",
+            "--port",
+            "1",
+            "--tab",
+            "A",
+            "tabs",
+            "switch",
+            "0",
+        ],
         &[("BROWSER_CLI_SESSION", "agent-session")],
     );
     assert!(!output.status.success());
@@ -811,22 +845,22 @@ fn explicit_tab_flag_overrides_the_environment_session() {
 }
 
 #[test]
-fn agent_backend_uses_browser_agent_socket_and_shared_does_not() {
+fn agent_backend_uses_browser_agent_socket_and_browser_does_not() {
     let (runtime, listener) = agent_runtime("agent-only");
     let env = [("XDG_RUNTIME_DIR", runtime.to_str().unwrap())];
     let server = std::thread::spawn(move || {
-        reply_to_shared_request(
+        reply_to_browser_request(
             &listener,
             serde_json::json!({"tab": 0, "command": "list", "argument": ""}),
             serde_json::json!([{"id": 5, "title": "Agent", "url": "https://agent.example", "loaded": true, "instance": "agent-1"}]),
         );
     });
-    let shared = browser_cli(&["--browser", "shared", "tabs", "list"], &env);
-    assert!(!shared.status.success());
-    let shared_err = String::from_utf8(shared.stderr).unwrap();
+    let browser_backend = browser_cli(&["--browser", "browser", "tabs", "list"], &env);
+    assert!(!browser_backend.status.success());
+    let browser_err = String::from_utf8(browser_backend.stderr).unwrap();
     assert!(
-        shared_err.contains("browser/shared-tab.sock"),
-        "expected shared to target browser/shared-tab.sock, got: {shared_err}"
+        browser_err.contains("browser/shared-tab.sock"),
+        "expected browser to target browser/shared-tab.sock, got: {browser_err}"
     );
     let agent = browser_cli(&["--browser", "agent", "--json", "tabs", "list"], &env);
     assert!(
@@ -846,9 +880,30 @@ fn browser_env_selects_default_backend_documents_help_and_rejects_invalid_values
     let help = browser_cli(&["--help"], &[]);
     assert!(help.status.success());
     let help_text = String::from_utf8(help.stdout).unwrap();
+    assert!(help_text.contains("Precedence: --browser"), "{help_text}");
     assert!(
-        help_text.contains("Defaults to $BROWSER_CLI_BROWSER"),
+        help_text.contains("compiled default `browser`"),
         "{help_text}"
+    );
+    assert!(
+        help_text.contains("[possible values: browser, chromium, wpe, agent]"),
+        "{help_text}"
+    );
+
+    let legacy_flag = browser_cli(&["--browser", "shared", "tabs", "list"], &[]);
+    assert!(!legacy_flag.status.success());
+    let legacy_err = String::from_utf8(legacy_flag.stderr).unwrap();
+    assert!(
+        legacy_err.contains("invalid value 'shared' for '--browser <BROWSER>'"),
+        "{legacy_err}"
+    );
+
+    let legacy_env = browser_cli(&["tabs", "list"], &[("BROWSER_CLI_BROWSER", "shared")]);
+    assert!(!legacy_env.status.success());
+    let legacy_env_err = String::from_utf8(legacy_env.stderr).unwrap();
+    assert!(
+        legacy_env_err.contains("invalid value 'shared' for '--browser <BROWSER>'"),
+        "{legacy_env_err}"
     );
 
     let invalid = browser_cli(
@@ -864,7 +919,7 @@ fn browser_env_selects_default_backend_documents_help_and_rejects_invalid_values
 
     let (runtime, listener) = agent_runtime("env-default");
     let server = std::thread::spawn(move || {
-        reply_to_shared_request(
+        reply_to_browser_request(
             &listener,
             serde_json::json!({"tab": 0, "command": "list", "argument": ""}),
             serde_json::json!([{"id": 8, "title": "Env", "url": "https://env.example", "loaded": true, "instance": "agent-1"}]),
@@ -890,17 +945,26 @@ fn browser_env_selects_default_backend_documents_help_and_rejects_invalid_values
 
 #[test]
 fn browser_config_file_provides_default_backend_below_flag_and_env() {
-    let (runtime, listener) = shared_runtime("default-backend");
+    let (runtime, listener) = browser_runtime("default-backend");
     let home = runtime.join("home");
     let state = runtime.join("state");
     let config_file = home.join(".config/environment.d/70-browser-cli.conf");
     std::fs::create_dir_all(config_file.parent().unwrap()).unwrap();
     let url = "https://example.invalid/start";
+    let url2 = "https://example.invalid/second";
     let server = std::thread::spawn(move || {
-        reply_to_shared_request(
+        // Bare (no flag, no env, no config file): compiled default `browser`
+        // must hit the same fake socket as the configured case below.
+        reply_to_browser_request(
             &listener,
             serde_json::json!({"tab": 0, "command": "new", "argument": url}),
             serde_json::json!({"id": 10, "title": "", "url": url, "loaded": false, "instance": "daemon-1"}),
+        );
+        // Config-file case (BROWSER_CLI_BROWSER=browser): same request.
+        reply_to_browser_request(
+            &listener,
+            serde_json::json!({"tab": 0, "command": "new", "argument": url2}),
+            serde_json::json!({"id": 11, "title": "", "url": url2, "loaded": false, "instance": "daemon-1"}),
         );
     });
     let base = [
@@ -909,19 +973,19 @@ fn browser_config_file_provides_default_backend_below_flag_and_env() {
         ("XDG_STATE_HOME", state.to_str().unwrap()),
         ("PATH", ""),
     ];
-    let open_args = ["--session", "default", "--port", "1", "open", url];
+    let open_args = ["--session", "default", "open", url];
 
-    // Missing file: unchanged Chromium default, and no browser can launch
-    // with port 1 and an empty PATH.
-    let missing = browser_cli(&open_args, &base);
-    assert!(!missing.status.success());
-    let missing_err = String::from_utf8(missing.stderr).unwrap();
+    // Missing file and no env/flag: compiled default is the `browser` daemon,
+    // not Chromium, so bare open hits the fake socket and prints the URL.
+    let missing_file = browser_cli(&open_args, &base);
     assert!(
-        missing_err.contains("Chrome not found in PATH"),
-        "{missing_err}"
+        missing_file.status.success(),
+        "{}",
+        String::from_utf8_lossy(&missing_file.stderr)
     );
+    assert_eq!(String::from_utf8(missing_file.stdout).unwrap().trim(), url);
 
-    std::fs::write(&config_file, "BROWSER_CLI_BROWSER=shared\n").unwrap();
+    std::fs::write(&config_file, "BROWSER_CLI_BROWSER=browser\n").unwrap();
     let mut overrides = base.to_vec();
     overrides.push(("BROWSER_CLI_BROWSER", "wpe"));
     let env_wins = browser_cli(&["tabs", "list"], &overrides);
@@ -933,20 +997,22 @@ fn browser_config_file_provides_default_backend_below_flag_and_env() {
     assert!(!flag_wins.status.success());
     assert!(String::from_utf8_lossy(&flag_wins.stderr).contains("browser-agent/shared-tab.sock"));
 
-    // Neither flag nor env: the file selects the shared backend.
-    let from_file = browser_cli(&open_args, &base);
+    // Neither flag nor env: the file selects the `browser` backend.
+    let open_args2 = ["--session", "default", "open", url2];
+    let from_file = browser_cli(&open_args2, &base);
     assert!(
         from_file.status.success(),
         "{}",
         String::from_utf8_lossy(&from_file.stderr)
     );
-    assert_eq!(String::from_utf8(from_file.stdout).unwrap().trim(), url);
+    assert_eq!(String::from_utf8(from_file.stdout).unwrap().trim(), url2);
     server.join().unwrap();
 
     for malformed in [
-        "BROWSER_CLI_BROWSER=shared\nBROWSER_CLI_BROWSER=wpe\n",
+        "BROWSER_CLI_BROWSER=browser\nBROWSER_CLI_BROWSER=wpe\n",
         "BROWSER_CLI_BROWSER=\n",
         "BROWSER_CLI_BROWSER=bogus\n",
+        "BROWSER_CLI_BROWSER=shared\n",
         "OTHER=1\n",
     ] {
         std::fs::write(&config_file, malformed).unwrap();
@@ -960,19 +1026,19 @@ fn browser_config_file_provides_default_backend_below_flag_and_env() {
 }
 
 #[test]
-fn shared_and_agent_session_bindings_are_isolated() {
+fn browser_and_agent_session_bindings_are_isolated() {
     let runtime = std::env::temp_dir().join(format!(
         "browser-cli-isolated-bindings-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&runtime);
-    let shared_dir = runtime.join("browser");
+    let browser_dir = runtime.join("browser");
     let agent_dir = runtime.join("browser-agent");
     let state = runtime.join("state");
-    std::fs::create_dir_all(&shared_dir).unwrap();
+    std::fs::create_dir_all(&browser_dir).unwrap();
     std::fs::create_dir_all(&agent_dir).unwrap();
     std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let shared_listener = UnixListener::bind(shared_dir.join("shared-tab.sock")).unwrap();
+    let browser_listener = UnixListener::bind(browser_dir.join("shared-tab.sock")).unwrap();
     let agent_listener = UnixListener::bind(agent_dir.join("shared-tab.sock")).unwrap();
     let env = [
         ("XDG_RUNTIME_DIR", runtime.to_str().unwrap()),
@@ -980,7 +1046,7 @@ fn shared_and_agent_session_bindings_are_isolated() {
     ];
 
     let agent_server = std::thread::spawn(move || {
-        reply_to_shared_request(
+        reply_to_browser_request(
             &agent_listener,
             serde_json::json!({"tab": 0, "command": "new", "argument": "https://agent.example"}),
             serde_json::json!({"id": 101, "title": "Agent", "url": "https://agent.example", "loaded": true, "instance": "agent-inst"}),
@@ -1000,24 +1066,24 @@ fn shared_and_agent_session_bindings_are_isolated() {
         )
         .unwrap();
     });
-    let shared_server = std::thread::spawn(move || {
-        reply_to_shared_request(
-            &shared_listener,
-            serde_json::json!({"tab": 0, "command": "new", "argument": "https://shared.example"}),
-            serde_json::json!({"id": 202, "title": "Shared", "url": "https://shared.example", "loaded": true, "instance": "shared-inst"}),
+    let browser_server = std::thread::spawn(move || {
+        reply_to_browser_request(
+            &browser_listener,
+            serde_json::json!({"tab": 0, "command": "new", "argument": "https://browser.example"}),
+            serde_json::json!({"id": 202, "title": "Browser", "url": "https://browser.example", "loaded": true, "instance": "browser-inst"}),
         );
-        let (stream, _) = shared_listener.accept().unwrap();
+        let (stream, _) = browser_listener.accept().unwrap();
         let mut reader = std::io::BufReader::new(stream);
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
         let request: serde_json::Value = serde_json::from_str(&line).unwrap();
         assert_eq!(
             request,
-            serde_json::json!({"tab": 202, "command": "url", "argument": "", "instance": "shared-inst"})
+            serde_json::json!({"tab": 202, "command": "url", "argument": "", "instance": "browser-inst"})
         );
         writeln!(
             reader.into_inner(),
-            r#"{{"ok":true,"result":"https://shared.example"}}"#
+            r#"{{"ok":true,"result":"https://browser.example"}}"#
         )
         .unwrap();
     });
@@ -1040,34 +1106,34 @@ fn shared_and_agent_session_bindings_are_isolated() {
         String::from_utf8_lossy(&bound_agent.stderr)
     );
 
-    // Binding on agent must NOT resolve on shared.
-    let shared_before = browser_cli(
-        &["--browser", "shared", "--session", "work", "get", "url"],
+    // Binding on agent must NOT resolve on browser.
+    let browser_before = browser_cli(
+        &["--browser", "browser", "--session", "work", "get", "url"],
         &env,
     );
-    assert!(!shared_before.status.success());
+    assert!(!browser_before.status.success());
     assert!(
-        String::from_utf8_lossy(&shared_before.stderr).contains("Shared session has no tab"),
+        String::from_utf8_lossy(&browser_before.stderr).contains("Browser session has no tab"),
         "{}",
-        String::from_utf8_lossy(&shared_before.stderr)
+        String::from_utf8_lossy(&browser_before.stderr)
     );
 
-    let bound_shared = browser_cli(
+    let bound_browser = browser_cli(
         &[
             "--browser",
-            "shared",
+            "browser",
             "--session",
             "work",
             "tabs",
             "new",
-            "https://shared.example",
+            "https://browser.example",
         ],
         &env,
     );
     assert!(
-        bound_shared.status.success(),
+        bound_browser.status.success(),
         "{}",
-        String::from_utf8_lossy(&bound_shared.stderr)
+        String::from_utf8_lossy(&bound_browser.stderr)
     );
 
     let agent_url = browser_cli(
@@ -1080,18 +1146,18 @@ fn shared_and_agent_session_bindings_are_isolated() {
         "https://agent.example"
     );
 
-    let shared_url = browser_cli(
-        &["--browser", "shared", "--session", "work", "get", "url"],
+    let browser_url = browser_cli(
+        &["--browser", "browser", "--session", "work", "get", "url"],
         &env,
     );
-    assert!(shared_url.status.success());
+    assert!(browser_url.status.success());
     assert_eq!(
-        String::from_utf8(shared_url.stdout).unwrap().trim(),
-        "https://shared.example"
+        String::from_utf8(browser_url.stdout).unwrap().trim(),
+        "https://browser.example"
     );
 
     agent_server.join().unwrap();
-    shared_server.join().unwrap();
+    browser_server.join().unwrap();
     std::fs::remove_dir_all(runtime).unwrap();
 }
 
@@ -1115,18 +1181,18 @@ fn agent_open_auto_creates_and_binds_tab_then_navigates_same_tab() {
     });
     let server = std::thread::spawn(move || {
         // First open (unbound session): creates tab directly via `new` with normalized URL.
-        reply_to_shared_request(
+        reply_to_browser_request(
             &listener,
             serde_json::json!({"tab": 0, "command": "new", "argument": first_url}),
             created.clone(),
         );
         // Second open (live binding): checks `list`, then sends `open` to the bound tab.
-        reply_to_shared_request(
+        reply_to_browser_request(
             &listener,
             serde_json::json!({"tab": 0, "command": "list", "argument": ""}),
             serde_json::json!([created]),
         );
-        reply_text_to_shared_request(
+        reply_text_to_browser_request(
             &listener,
             serde_json::json!({"tab": 31, "command": "open", "argument": second_url, "instance": "agent-1"}),
             second_url,
@@ -1154,8 +1220,8 @@ fn agent_open_auto_creates_and_binds_tab_then_navigates_same_tab() {
 }
 
 #[test]
-fn shared_open_replaces_stale_binding_when_tab_closed_or_instance_changed() {
-    let (runtime, listener) = shared_runtime("open-stale");
+fn browser_open_replaces_stale_binding_when_tab_closed_or_instance_changed() {
+    let (runtime, listener) = browser_runtime("open-stale");
     let state = runtime.join("state");
     let env = [
         ("XDG_RUNTIME_DIR", runtime.to_str().unwrap()),
@@ -1163,35 +1229,35 @@ fn shared_open_replaces_stale_binding_when_tab_closed_or_instance_changed() {
     ];
     let server = std::thread::spawn(move || {
         // Initial open creates tab 10 on daemon-1.
-        reply_to_shared_request(
+        reply_to_browser_request(
             &listener,
             serde_json::json!({"tab": 0, "command": "new", "argument": "https://one.example"}),
             serde_json::json!({"id": 10, "title": "One", "url": "https://one.example", "loaded": true, "instance": "daemon-1"}),
         );
         // Next open sees tab 10 closed -> creates tab 11 on daemon-1.
-        reply_to_shared_request(
+        reply_to_browser_request(
             &listener,
             serde_json::json!({"tab": 0, "command": "list", "argument": ""}),
             serde_json::json!([]),
         );
-        reply_to_shared_request(
+        reply_to_browser_request(
             &listener,
             serde_json::json!({"tab": 0, "command": "new", "argument": "https://two.example"}),
             serde_json::json!({"id": 11, "title": "Two", "url": "https://two.example", "loaded": true, "instance": "daemon-1"}),
         );
         // Next open sees daemon restarted (instance changed from daemon-1 to daemon-2) -> creates tab 12 on daemon-2.
-        reply_to_shared_request(
+        reply_to_browser_request(
             &listener,
             serde_json::json!({"tab": 0, "command": "list", "argument": ""}),
             serde_json::json!([{"id": 11, "title": "Other", "url": "https://other.example", "loaded": true, "instance": "daemon-2"}]),
         );
-        reply_to_shared_request(
+        reply_to_browser_request(
             &listener,
             serde_json::json!({"tab": 0, "command": "new", "argument": "https://three.example"}),
             serde_json::json!({"id": 12, "title": "Three", "url": "https://three.example", "loaded": true, "instance": "daemon-2"}),
         );
         // Following get url uses the newly bound tab 12 with daemon-2.
-        reply_text_to_shared_request(
+        reply_text_to_browser_request(
             &listener,
             serde_json::json!({"tab": 12, "command": "url", "argument": "", "instance": "daemon-2"}),
             "https://three.example",
@@ -1204,7 +1270,7 @@ fn shared_open_replaces_stale_binding_when_tab_closed_or_instance_changed() {
         "https://three.example",
     ] {
         let out = browser_cli(
-            &["--browser", "shared", "--session", "stale", "open", url],
+            &["--browser", "browser", "--session", "stale", "open", url],
             &env,
         );
         assert!(
@@ -1215,7 +1281,7 @@ fn shared_open_replaces_stale_binding_when_tab_closed_or_instance_changed() {
         assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), url);
     }
     let current = browser_cli(
-        &["--browser", "shared", "--session", "stale", "get", "url"],
+        &["--browser", "browser", "--session", "stale", "get", "url"],
         &env,
     );
     assert!(
@@ -1233,8 +1299,8 @@ fn shared_open_replaces_stale_binding_when_tab_closed_or_instance_changed() {
 }
 
 #[test]
-fn shared_and_agent_open_without_tab_or_session_stays_an_error() {
-    for backend in ["shared", "agent"] {
+fn browser_and_agent_open_without_tab_or_session_stays_an_error() {
+    for backend in ["browser", "agent"] {
         let output = browser_cli(
             &["--browser", backend, "open", "https://example.com"],
             &[("XDG_RUNTIME_DIR", "/tmp")],
@@ -1265,7 +1331,7 @@ fn agent_screenshot_transcodes_png_payload_to_valid_jpeg_file() {
     let env = [("XDG_RUNTIME_DIR", runtime.to_str().unwrap())];
     let payload = tiny_png_base64();
     let server = std::thread::spawn(move || {
-        reply_text_to_shared_request(
+        reply_text_to_browser_request(
             &listener,
             serde_json::json!({"tab": 9, "command": "screenshot", "argument": ""}),
             &payload,
@@ -1325,12 +1391,12 @@ fn agent_wait_polls_count_until_nonzero_sleeps_ms_and_rejects_other_conditions()
     let (runtime, listener) = agent_runtime("wait");
     let env = [("XDG_RUNTIME_DIR", runtime.to_str().unwrap())];
     let server = std::thread::spawn(move || {
-        reply_text_to_shared_request(
+        reply_text_to_browser_request(
             &listener,
             serde_json::json!({"tab": 9, "command": "count", "argument": "#ready"}),
             "0",
         );
-        reply_text_to_shared_request(
+        reply_text_to_browser_request(
             &listener,
             serde_json::json!({"tab": 9, "command": "count", "argument": "#ready"}),
             "1",
@@ -1398,13 +1464,13 @@ fn agent_back_forward_reload_and_get_count_send_expected_requests() {
     let env = [("XDG_RUNTIME_DIR", runtime.to_str().unwrap())];
     let server = std::thread::spawn(move || {
         for command in ["back", "forward", "reload"] {
-            reply_text_to_shared_request(
+            reply_text_to_browser_request(
                 &listener,
                 serde_json::json!({"tab": 9, "command": command, "argument": ""}),
                 "ok",
             );
         }
-        reply_text_to_shared_request(
+        reply_text_to_browser_request(
             &listener,
             serde_json::json!({"tab": 9, "command": "count", "argument": ".item"}),
             "4",

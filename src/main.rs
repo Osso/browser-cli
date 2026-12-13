@@ -20,18 +20,19 @@ const DEFAULT_CDP_PORT: u16 = 9222;
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
 enum BrowserKind {
     #[default]
+    Browser,
     Chromium,
     Wpe,
-    Shared,
     Agent,
 }
 
 #[derive(Parser)]
 #[command(name = "browser-cli")]
-#[command(about = "Browser automation via Chromium CDP, WPE WebDriver, or a shared browser daemon")]
+#[command(about = "Browser automation via Chromium CDP, WPE WebDriver, or a browser daemon")]
 struct Cli {
-    /// Browser automation backend. Defaults to $BROWSER_CLI_BROWSER, then
-    /// ~/.config/environment.d/70-browser-cli.conf, then chromium.
+    /// Browser automation backend. Precedence: --browser,
+    /// $BROWSER_CLI_BROWSER, ~/.config/environment.d/70-browser-cli.conf,
+    /// then the compiled default `browser`.
     #[arg(long, value_enum, env = "BROWSER_CLI_BROWSER")]
     browser: Option<BrowserKind>,
 
@@ -89,7 +90,7 @@ enum Command {
         #[command(flatten)]
         broker: BrokerArgs,
     },
-    /// Request approved Enpass login fill in a selected shared-browser tab
+    /// Request approved Enpass login fill in a selected browser-daemon tab
     EnpassFill {
         /// Exact serialized HTTPS origin (HTTP localhost is also supported)
         #[arg(long, allow_hyphen_values = true)]
@@ -303,9 +304,9 @@ async fn run_broker_fill(browser: &cdp::BrowserConfig, broker_args: BrokerArgs) 
     Ok(())
 }
 
-fn shared_backend(browser: BrowserKind) -> Option<shared::SharedBackend> {
+fn daemon_backend(browser: BrowserKind) -> Option<shared::SharedBackend> {
     match browser {
-        BrowserKind::Shared => Some(shared::SharedBackend::Shared),
+        BrowserKind::Browser => Some(shared::SharedBackend::Browser),
         BrowserKind::Agent => Some(shared::SharedBackend::Agent),
         BrowserKind::Chromium | BrowserKind::Wpe => None,
     }
@@ -355,9 +356,9 @@ async fn main() -> Result<()> {
         None => read_browser_default()?,
     };
     if matches!(cli.command, Command::EnpassFill { .. })
-        && !matches!(backend, BrowserKind::Shared | BrowserKind::Agent)
+        && !matches!(backend, BrowserKind::Browser | BrowserKind::Agent)
     {
-        bail!("enpass-fill requires --browser shared");
+        bail!("enpass-fill requires --browser browser");
     }
     if matches!(backend, BrowserKind::Wpe) {
         let session = cli
@@ -366,7 +367,7 @@ async fn main() -> Result<()> {
         let port = cli.port.context("--port is required for --browser wpe")?;
         return wpe::run(cli.command, port, session, cli.tab, cli.json).await;
     }
-    if let Some(backend) = shared_backend(backend) {
+    if let Some(backend) = daemon_backend(backend) {
         let (tab, session) = match selected_tab(cli.tab, cli.session)? {
             Some(tab_target::TabSelector::Tab(tab)) => (Some(tab), None),
             Some(tab_target::TabSelector::Session(session)) => (None, Some(session)),
@@ -448,7 +449,7 @@ async fn run_basic_page_command(
         Command::Eval { script } => commands::cmd_eval(browser, &script, json).await,
         Command::Get { what } => commands::cmd_get(browser, &what, json).await,
         Command::Wait { target, url, load } => commands::cmd_wait(browser, target, url, load).await,
-        Command::EnpassFill { .. } => bail!("enpass-fill requires --browser shared"),
+        Command::EnpassFill { .. } => bail!("enpass-fill requires --browser browser"),
         Command::BrokerUnlock { .. } | Command::BrokerFill { .. } => {
             bail!("Broker commands must use the Chromium command dispatcher")
         }

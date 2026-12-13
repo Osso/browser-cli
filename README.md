@@ -81,13 +81,13 @@ The named session is an independent persistent WebDriver session. A WPE session 
 
 ## Shared browser daemon
 
-Use `--browser shared` or `--browser agent` to send commands over the current user's Unix socket. `--browser shared` connects to `$XDG_RUNTIME_DIR/browser/shared-tab.sock` (the full browser). `--browser agent` uses the same protocol on `$XDG_RUNTIME_DIR/browser-agent/shared-tab.sock` (the agent build, where every regular tab is a CLI target). Both backends require an absolute `XDG_RUNTIME_DIR` and never fall back to Chromium.
+Use `--browser browser` or `--browser agent` to send commands over the current user's Unix socket. `--browser browser` connects to `$XDG_RUNTIME_DIR/browser/shared-tab.sock` (the full browser). `--browser agent` uses the same protocol on `$XDG_RUNTIME_DIR/browser-agent/shared-tab.sock` (the agent build, where every regular tab is a CLI target). Both backends require an absolute `XDG_RUNTIME_DIR` and never fall back to Chromium.
 
-Backend precedence is `--browser` > `$BROWSER_CLI_BROWSER` > `~/.config/environment.d/70-browser-cli.conf` > `chromium` (used when the file is absent). The file must contain a single plain `BROWSER_CLI_BROWSER=shared` assignment (replace `shared` with the backend name); it is not shell-parsed. Without a `--browser` or `$BROWSER_CLI_BROWSER` override, a malformed or unreadable config file is an error. Invalid backend values fail CLI parsing.
+Backend precedence is `--browser` > `$BROWSER_CLI_BROWSER` > `~/.config/environment.d/70-browser-cli.conf` > compiled default `browser` (used when the file is absent and neither flag nor env is set). The file must contain a single plain `BROWSER_CLI_BROWSER=browser` assignment (replace `browser` with the backend name); it is not shell-parsed. Valid values are `browser`, `chromium`, `wpe`, and `agent`; the legacy value `shared` is rejected. Without a `--browser` or `$BROWSER_CLI_BROWSER` override, a malformed or unreadable config file is an error. Invalid backend values fail CLI parsing. Bare `browser-cli` with no env and no config therefore selects the same `browser` daemon as explicit `--browser browser`; select Chromium explicitly with `--browser chromium` for CDP work.
 
 `tabs list` and `tabs new [URL]` need no selector. `tabs new` opens a blank tab if you omit the URL. It rejects `--tab`. With `--session KEY`, it binds the key to the new tab. `tabs close` is not supported.
 
-Page commands need a numeric `--tab <id>` or a session binding created with `open`, `tabs new`, or `tabs switch`. `shared` and `agent` store session bindings separately from Chromium and from each other (`$XDG_STATE_HOME/browser-cli/shared-sessions` and `$XDG_STATE_HOME/browser-cli/agent-sessions`). Bindings store `<id>:<instance>` to prevent stale selections after a daemon restart.
+Page commands need a numeric `--tab <id>` or a session binding created with `open`, `tabs new`, or `tabs switch`. `browser` and `agent` store session bindings separately from Chromium and from each other (`$XDG_STATE_HOME/browser-cli/shared-sessions` and `$XDG_STATE_HOME/browser-cli/agent-sessions` — the `shared-sessions` directory name is preserved). Bindings store `<id>:<instance>` to prevent stale selections after a daemon restart.
 
 When `open <url>` runs with `--session KEY` (or `$BROWSER_CLI_SESSION`) and no live binding exists (unbound, closed tab, or changed daemon instance), it creates a new tab with the normalized URL, binds the session to it, and prints the opened URL. When a live binding exists, `open <url>` navigates the bound tab. `open` without `--tab` or `--session` stays an error.
 
@@ -117,13 +117,13 @@ browser-cli --tab 9 snapshot --interactive --compact
 
 `--json tabs new [URL]` returns one object with a numeric `id`, `title`, `url`, `loaded`, and `instance`. Both `tabs new` and `open` add `https://` to a host without a scheme and accept explicit HTTP URLs. `--json get title` and `--json get url` return the same field objects as Chromium. Fill and type send `[selector,text]` as a JSON string and do not echo either value. `screenshot` requests a base64 PNG of the visible viewport, transcodes it to JPEG quality 15 to match Chromium output, and rejects `--full`. `wait <ms>` sleeps locally; `wait <selector>` polls `count` every 200 ms up to 30 seconds; `--url` and `--load` wait conditions return an error. `back`, `forward`, and `reload` map directly to the daemon's `back`, `forward`, and `reload` requests.
 
-**Compatibility status:** The normal browser and installed CLI have been tested together for tab discovery, direct ID access, session switching, reading URL/title/text, and filling and clicking on a background page. Live-browser compatibility is checked by the browser repository's scripts. CLI fake-socket tests cover `--browser agent` socket selection, `$BROWSER_CLI_BROWSER`, isolated `shared`/`agent` session bindings, tab creation (`tabs new` and `open` auto-create/rebind), `screenshot`, `back`, `forward`, `reload`, `get count`, and `wait`. `snapshot --interactive --compact` currently returns DOM control labels and selectors, not the standard accessibility snapshot. Runtime inspection, file attachments, and Secrets Broker integration are not supported on this target. These are gaps relative to [the existing browser-cli commands](src/commands.rs), not a different command contract.
+**Compatibility status:** The normal browser and installed CLI have been tested together for tab discovery, direct ID access, session switching, reading URL/title/text, and filling and clicking on a background page. Live-browser compatibility is checked by the browser repository's scripts. CLI fake-socket tests cover `--browser agent` socket selection, `$BROWSER_CLI_BROWSER`, isolated `browser`/`agent` session bindings, tab creation (`tabs new` and `open` auto-create/rebind), `screenshot`, `back`, `forward`, `reload`, `get count`, and `wait`. `snapshot --interactive --compact` currently returns DOM control labels and selectors, not the standard accessibility snapshot. Runtime inspection, file attachments, and Secrets Broker integration are not supported on this target. These are gaps relative to [the existing browser-cli commands](src/commands.rs), not a different command contract.
 
 ### Enpass login fill
 
 ```bash
-browser-cli --browser shared --tab 9 enpass-fill --origin https://example.com --username account@example.com
-browser-cli --browser shared --session research enpass-fill --origin https://example.com --username account@example.com
+browser-cli --browser browser --tab 9 enpass-fill --origin https://example.com --username account@example.com
+browser-cli --browser browser --session research enpass-fill --origin https://example.com --username account@example.com
 ```
 
 This explicit action requests native Enpass approval and login fill for the selected tab, exact serialized origin, and exact account username. Pass an HTTPS origin without a trailing slash, path, credentials, query, or fragment; HTTP is allowed only for `localhost` (including a port). The interactive request has a 70-second deadline. The CLI receives no password and prints only fixed confirmation or a sanitized failure. The browser performs document binding and confirms actual DOM filling. This command does not submit forms, replace Secrets Broker commands, or use ordinary page fill. Chromium and WPE reject it before any browser connection. See [the Enpass fill contract](docs/specs/enpass-fill.md).
@@ -133,8 +133,8 @@ This explicit action requests native Enpass approval and login fill for the sele
 `browser-cli` uses published `secrets-broker-client` v0.3.0, pinned to exact git revision `9439cfa62098a6213daa466f69449bc8a99805fc`, for socket framing and protocol transport. It never opens the credential store or accepts credential values as arguments. The broker service listens on `/run/secrets-broker/broker.sock` by default.
 
 ```bash
-browser-cli broker-unlock --scope browser:citi
-browser-cli broker-fill --scope browser:citi
+browser-cli --browser chromium broker-unlock --scope browser:citi
+browser-cli --browser chromium broker-fill --scope browser:citi
 ```
 
 `broker-fill` discovers the active CDP target and retains browser-cli's exact-host mapping. With `--current-origin`, create a mode-`0600` `credential-scopes.json` mapping exact lowercase HTTPS hostnames to broker scopes; it never contains credentials:
@@ -146,8 +146,8 @@ browser-cli broker-fill --scope browser:citi
 ```
 
 ```bash
-browser-cli broker-unlock --current-origin
-browser-cli broker-fill --current-origin
+browser-cli --browser chromium broker-unlock --current-origin
+browser-cli --browser chromium broker-fill --current-origin
 ```
 
 `$XDG_CONFIG_HOME/browser-cli/credential-scopes.json` takes precedence when `XDG_CONFIG_HOME` is set. Use `--scope-config PATH` to select another mapping file. Supplying both `--current-origin` and `--scope` requires an exact match. Unmapped hosts, insecure URLs, symlinks, non-regular files, files not owned by the current user, malformed mappings, and modes other than `0600` fail closed.
@@ -184,7 +184,7 @@ browser-cli --tab <targetId> get url                     # or BROWSER_CLI_TAB=<t
 ```
 
 - `--session` binds the key to its own background tab, stored in `$XDG_STATE_HOME/browser-cli/sessions` (default `~/.local/state/...`). Only `open` creates that tab, directly at the requested URL; it also replaces a tab that was closed. Every other page command on a session without a live tab fails with `session '<key>' has no tab; run 'open <url>' first` and creates nothing.
-- Only `open` with `--session` auto-starts the browser. Other commands fail when no browser listens on the port. After the session tab exists, `open` closes the new-tab or blank start page that its own launch opened; restored and other tabs stay open.
+- Only `open` with `--session` auto-starts the browser. Other commands fail when no browser listens on the port. (Chromium backend only; the default `browser` daemon never auto-starts Chromium.) After the session tab exists, `open` closes the new-tab or blank start page that its own launch opened; restored and other tabs stay open.
 - `--tab` names an existing CDP target ID (shown by `tabs list`); a closed tab fails instead of falling back.
 - Explicit flags override the environment pair. `--tab` and `--session` together are rejected.
 - Pi sets `BROWSER_CLI_SESSION=<sessionId>:<agentId>` for its browser-cli tool automatically.
@@ -192,73 +192,73 @@ browser-cli --tab <targetId> get url                     # or BROWSER_CLI_TAB=<t
 ### Navigation
 
 ```bash
-browser-cli open <url>       # Navigate (aliases: goto, navigate)
-browser-cli back             # Go back
-browser-cli forward          # Go forward
-browser-cli reload           # Reload page
-browser-cli close            # Close selected tab (aliases: quit, exit)
+browser-cli --browser chromium open <url>       # Navigate (aliases: goto, navigate)
+browser-cli --browser chromium back             # Go back
+browser-cli --browser chromium forward          # Go forward
+browser-cli --browser chromium reload           # Reload page
+browser-cli --browser chromium close            # Close selected tab (aliases: quit, exit)
 ```
 
-`open` adds `https://` only when the URL names no scheme; `about:`, `data:`, `blob:`, `chrome:`, `javascript:` and `view-source:` URLs open as given. Chromium commands fail with `CDP <method> got no response within 60s` when Chrome never answers a request, instead of waiting forever.
+`open` adds `https://` only when the URL names no scheme; `about:`, `data:`, `blob:`, `chrome:`, `javascript:` and `view-source:` URLs open as given. Chromium commands fail with `CDP <method> got no response within 60s` when Chrome never answers a request, instead of waiting forever. (The examples below use the explicit `chromium` backend; with the default `browser` backend the same commands go to the daemon tab selected with `--tab`/`--session`.)
 
 ### Interactions
 
 ```bash
-browser-cli click <selector>           # Real CDP pointer click at visible element center
-browser-cli type <selector> <text>     # Append text to element
-browser-cli fill <selector> <text>     # Clear and fill element
-browser-cli attach <selector> <file>   # Attach file(s) to input[type=file]
-browser-cli press <key>                # Press key (alias: key)
+browser-cli --browser chromium click <selector>           # Real CDP pointer click at visible element center
+browser-cli --browser chromium type <selector> <text>     # Append text to element
+browser-cli --browser chromium fill <selector> <text>     # Clear and fill element
+browser-cli --browser chromium attach <selector> <file>   # Attach file(s) to input[type=file]
+browser-cli --browser chromium press <key>                # Press key (alias: key)
 ```
 
 ### Get information
 
 ```bash
-browser-cli get title                  # Get page title
-browser-cli get url                    # Get current URL
-browser-cli get text [selector]        # Get element/page text
-browser-cli get html <selector>        # Get innerHTML
-browser-cli get value <selector>       # Get input value
-browser-cli get attr <selector> <name> # Get attribute
-browser-cli get count <selector>       # Count matching elements
+browser-cli --browser chromium get title                  # Get page title
+browser-cli --browser chromium get url                    # Get current URL
+browser-cli --browser chromium get text [selector]        # Get element/page text
+browser-cli --browser chromium get html <selector>        # Get innerHTML
+browser-cli --browser chromium get value <selector>       # Get input value
+browser-cli --browser chromium get attr <selector> <name> # Get attribute
+browser-cli --browser chromium get count <selector>       # Count matching elements
 ```
 
 ### Tab management
 
 ```bash
-browser-cli tabs list                  # List tabs with target IDs; * marks the selected tab
-browser-cli tabs new [url]             # Open a background tab; with --session it becomes the session tab
-browser-cli tabs close                 # Close the selected tab
-browser-cli tabs switch <index>        # Rebind --session to that tab (never activates it)
+browser-cli --browser chromium tabs list                  # List tabs with target IDs; * marks the selected tab
+browser-cli --browser chromium tabs new [url]             # Open a background tab; with --session it becomes the session tab
+browser-cli --browser chromium tabs close                 # Close the selected tab
+browser-cli --browser chromium tabs switch <index>        # Rebind --session to that tab (never activates it)
 ```
 
 ### Screenshots
 
 ```bash
-browser-cli screenshot                 # Save to /tmp/claude/screenshot.jpg
-browser-cli screenshot path.jpg        # Save to path
-browser-cli screenshot --full path.jpg # Full page
+browser-cli --browser chromium screenshot                 # Save to /tmp/claude/screenshot.jpg
+browser-cli --browser chromium screenshot path.jpg        # Save to path
+browser-cli --browser chromium screenshot --full path.jpg # Full page
 ```
 
 ### Wait
 
 ```bash
-browser-cli wait 2000                  # Wait milliseconds
-browser-cli wait <selector>            # Wait for element
+browser-cli --browser chromium wait 2000                  # Wait milliseconds
+browser-cli --browser chromium wait <selector>            # Wait for element
 ```
 
 ### JavaScript
 
 ```bash
-browser-cli eval "document.title"      # Run JavaScript
+browser-cli --browser chromium eval "document.title"      # Run JavaScript
 ```
 
 ### Runtime diagnostics
 
 ```bash
-browser-cli --json runtime console --reload       # Capture console API calls during reload
-browser-cli --json runtime exceptions --reload    # Capture runtime exceptions during reload
-browser-cli --json runtime console --wait-ms 3000 # Collect future console events for 3s
+browser-cli --browser chromium --json runtime console --reload       # Capture console API calls during reload
+browser-cli --browser chromium --json runtime exceptions --reload    # Capture runtime exceptions during reload
+browser-cli --browser chromium --json runtime console --wait-ms 3000 # Collect future console events for 3s
 ```
 
 ### Global options
@@ -266,9 +266,9 @@ browser-cli --json runtime console --wait-ms 3000 # Collect future console event
 Global options go before the subcommand:
 
 ```bash
-browser-cli --port 9222 ...            # CDP port (default: 9222)
-browser-cli --json ...                 # JSON output
-browser-cli --user-data-dir PATH ...   # Chromium profile for auto-started browser
+browser-cli --browser chromium --port 9222 ...            # CDP port (default: 9222)
+browser-cli --browser chromium --json ...                 # JSON output
+browser-cli --browser chromium --user-data-dir PATH ...   # Chromium profile for auto-started browser
 ```
 
 When `--user-data-dir` is omitted, an auto-started browser uses
@@ -281,14 +281,14 @@ concurrently running Chromium processes.
 # Start Chrome with remote debugging
 google-chrome-stable --remote-debugging-port=9222 &
 
-# Navigate and interact
-browser-cli open https://example.com
-browser-cli fill "input[name=search]" "hello world"
-browser-cli attach "input[type=file]" ./document.pdf
-browser-cli click "button[type=submit]"
-browser-cli wait 2000
-browser-cli screenshot result.jpg
-browser-cli get title
+# Navigate and interact (explicit Chromium backend; bare browser-cli now defaults to the `browser` daemon)
+browser-cli --browser chromium open https://example.com
+browser-cli --browser chromium fill "input[name=search]" "hello world"
+browser-cli --browser chromium attach "input[type=file]" ./document.pdf
+browser-cli --browser chromium click "button[type=submit]"
+browser-cli --browser chromium wait 2000
+browser-cli --browser chromium screenshot result.jpg
+browser-cli --browser chromium get title
 ```
 
 ## License
