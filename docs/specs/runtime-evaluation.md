@@ -2,7 +2,12 @@
 
 `CdpConnection::eval` in `src/cdp.rs` evaluates JavaScript through CDP. See [CDP communication](../../CLAUDE.md#cdp-communication) for the connection API.
 
-## What it must do
+## Browser daemon
+
+- [x] `--browser browser` sends `eval` to the selected Agent tab. The script runs in an isolated WebKit world. Return the JSON value, not a quoted copy of the JSON. Undefined becomes null. Script errors fail the command.
+- [x] `tests/cli.rs` checks the socket request and stdout. The browser repository's `scripts/shared_tab_check.py` checks document title, DOM child count, resource status and duration, script errors, and ordinary-tab exclusion.
+
+## What CDP must do
 
 - [x] Reject `Runtime.evaluate` responses containing `exceptionDetails`, even without a top-level protocol error, before returning any value, description, or null.
 - [x] Report the exception object's description when available, otherwise the exception text.
@@ -35,7 +40,7 @@ Selector-wait proof at `e93041fe231b2f2ceff8d64f5dc0e487c2edcad4`:
 
 Boundary: loopback CDP transport and production selector-wait completion/error handling. No live-browser, DOM polling, command stdout, or account integration proof.
 
-## Out of scope
+## Out of scope for CDP
 
 - General Promise awaiting, URL waiting, and load-state waiting.
 - Browser/account integration, JavaScript changes, and network behavior changes.

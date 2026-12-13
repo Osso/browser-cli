@@ -437,6 +437,13 @@ fn print_page_result(name: &str, result: &serde_json::Value, json: bool) -> Resu
             println!("✓ {}", navigation_label(name));
         }
         "count" => println!("{}", parse_element_count(result)?),
+        "eval" => {
+            let text = result
+                .as_str()
+                .context("Browser eval response is not text")?;
+            let value = serde_json::from_str(text).context("Invalid browser eval JSON")?;
+            crate::commands::print_eval_result(&value, json)?;
+        }
         _ => {
             let text = result
                 .as_str()
@@ -619,6 +626,7 @@ fn command_request(backend: SharedBackend, command: Command) -> Result<(&'static
         }
         Command::Press { key } => ("press", key),
         Command::Get { what } => get_request(backend, what)?,
+        Command::Eval { script } if backend == SharedBackend::Browser => ("eval", script),
         Command::Snapshot {
             interactive: true,
             compact: true,

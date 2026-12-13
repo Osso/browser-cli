@@ -72,7 +72,7 @@ fn wpe_unsupported_commands_do_not_fall_back_to_cdp() {
 }
 
 #[test]
-fn browser_browser_requires_a_selected_target_for_page_commands() {
+fn browser_requires_a_selected_target_for_page_commands() {
     for args in [
         vec!["--browser", "browser", "get", "url"],
         vec!["--browser", "browser", "--session", "agent", "get", "url"],
@@ -456,9 +456,50 @@ fn browser_tabs_list_and_switch_reject_conflicting_selectors_before_connecting()
 }
 
 #[test]
-fn browser_browser_rejects_unsupported_commands_without_fallback() {
+fn browser_inspects_the_selected_tab_and_prints_json_values() {
+    let (runtime, listener) = browser_runtime("inspection");
+    let env = [("XDG_RUNTIME_DIR", runtime.to_str().unwrap()), ("PATH", "")];
+    let cases = [
+        (
+            vec!["snapshot", "--interactive", "--compact"],
+            "snapshot",
+            "",
+            serde_json::json!([{"role":"button","label":"Save","selector":"#save"}]),
+        ),
+        (
+            vec!["eval", "document.title"],
+            "eval",
+            "document.title",
+            serde_json::json!("Title"),
+        ),
+        (
+            vec!["--json", "eval", "[1, null]"],
+            "eval",
+            "[1, null]",
+            serde_json::json!([1, null]),
+        ),
+    ];
+    for (args, name, argument, value) in cases {
+        let expected = serde_json::json!({"tab":9,"command":name,"argument":argument});
+        std::thread::scope(|scope| {
+            scope.spawn(|| reply_to_browser_request(&listener, expected, value.clone()));
+            let mut command = vec!["--tab", "9"];
+            command.extend(args);
+            let output = browser_cli(&command, &env);
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+                value
+            );
+        });
+    }
+    std::fs::remove_dir_all(runtime).unwrap();
+}
+
+#[test]
+fn browser_rejects_unsupported_commands_without_fallback() {
     let output = browser_cli(
-        &["--browser", "browser", "--tab", "9", "eval", "1"],
+        &["--browser", "browser", "--tab", "9", "snapshot", "--full"],
         &[("XDG_RUNTIME_DIR", "/tmp")],
     );
     assert!(!output.status.success());

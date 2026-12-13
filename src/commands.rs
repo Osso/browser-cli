@@ -298,10 +298,14 @@ pub async fn cmd_screenshot(config: &BrowserConfig, path: &str, full: bool) -> R
 pub async fn cmd_eval(config: &BrowserConfig, script: &str, json: bool) -> Result<()> {
     let mut cdp = cdp::connect_selected(config).await?;
     let result = cdp.eval(script).await?;
+    print_eval_result(&result, json)
+}
+
+pub fn print_eval_result(result: &serde_json::Value, json: bool) -> Result<()> {
     if json {
-        println!("{}", serde_json::to_string(&result)?);
+        println!("{}", serde_json::to_string(result)?);
     } else {
-        println!("{}", serde_json::to_string_pretty(&result)?);
+        println!("{}", serde_json::to_string_pretty(result)?);
     }
     Ok(())
 }

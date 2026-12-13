@@ -113,9 +113,13 @@ browser-cli --tab 9 wait 500
 browser-cli --tab 9 wait '#ready'
 browser-cli --tab 9 screenshot /tmp/claude/screenshot.jpg
 browser-cli --tab 9 snapshot --interactive --compact
+browser-cli --tab 9 eval 'document.title'
+browser-cli --tab 9 eval "performance.getEntriesByType('resource').map(r => [r.name, r.responseStatus, r.duration])"
 ```
 
 `--json tabs new [URL]` returns one object with a numeric `id`, `title`, `url`, `loaded`, and `instance`. Both `tabs new` and `open` add `https://` to a host without a scheme and accept explicit HTTP URLs. `--json get title` and `--json get url` return the same field objects as Chromium. Fill and type send `[selector,text]` as a JSON string and do not echo either value. `screenshot` requests a base64 PNG of the visible viewport, transcodes it to JPEG quality 15 to match Chromium output, and rejects `--full`. `wait <ms>` sleeps locally; `wait <selector>` polls `count` every 200 ms up to 30 seconds; `--url` and `--load` wait conditions return an error. `back`, `forward`, and `reload` map directly to the daemon's `back`, `forward`, and `reload` requests.
+
+On `--browser browser`, `eval` runs JavaScript in a separate WebKit world on the selected Agent tab. It can read and modify the document but cannot see page-script globals. Results print as JSON; use `--json` for compact output. The page determines which resource timing details are available.
 
 **Compatibility status:** The normal browser and installed CLI have been tested together for tab discovery, direct ID access, session switching, reading URL/title/text, and filling and clicking on a background page. Live-browser compatibility is checked by the browser repository's scripts. CLI fake-socket tests cover `--browser agent` socket selection, `$BROWSER_CLI_BROWSER`, isolated `browser`/`agent` session bindings, tab creation (`tabs new` and `open` auto-create/rebind), `screenshot`, `back`, `forward`, `reload`, `get count`, and `wait`. `snapshot --interactive --compact` currently returns DOM control labels and selectors, not the standard accessibility snapshot. Runtime inspection, file attachments, and Secrets Broker integration are not supported on this target. These are gaps relative to [the existing browser-cli commands](src/commands.rs), not a different command contract.
 
