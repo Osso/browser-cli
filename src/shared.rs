@@ -25,7 +25,7 @@ const SCREENSHOT_JPEG_QUALITY: u8 = 15;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SharedBackend {
-    Shared,
+    Browser,
     Agent,
 }
 
