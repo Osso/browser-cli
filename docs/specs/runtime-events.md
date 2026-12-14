@@ -8,9 +8,9 @@
 
 - [ ] Send `runtime_console` or `runtime_exceptions` to the selected Agent tab and daemon instance. Return events for that tab's current document only. Exclude events from other tabs, private windows, and previous documents.
 - [ ] Return events captured during initial page load after `open`, without reloading the page or repeating the action. Report an explicit error when capture is unavailable.
-- [ ] As with `snapshot`, the response `result` is a string that encodes a JSON array. `"[]"` means capture was available and recorded no events. A raw array, malformed JSON, or a decoded value other than an array is an error.
-- [ ] Each console entry has a nonempty string `type` and a string `text`. Each exception entry has a string `message`. In either array, `url` is a string and `lineNumber` and `columnNumber` are integers when present. Reject a malformed entry without printing any events.
-- [ ] With `--json`, print the decoded array, not a quoted string. In text mode, print `[<type>] <text>` for console entries and `[exceptions] <message>` for exception entries. Preserve event order. Print `[]` in JSON mode or nothing in text mode if there are no events.
+- [x] As with `snapshot`, the response `result` is a string that encodes a JSON array. `"[]"` means capture was available and recorded no events. A raw array, malformed JSON, or a decoded value other than an array is an error.
+- [x] Each console entry has a nonempty string `type` and a string `text`. Each exception entry has a string `message`. In either array, `url` is a string and `lineNumber` and `columnNumber` are integers when present. Reject a malformed entry without printing any events.
+- [x] With `--json`, print the decoded array, not a quoted string. In text mode, print `[<type>] <text>` for console entries and `[exceptions] <message>` for exception entries. Preserve event order. Print `[]` in JSON mode or nothing in text mode if there are no events.
 
 ### Chromium CDP
 
@@ -33,7 +33,7 @@
 
 ## Known gaps (current cycle)
 
-- [ ] Verify dispatch and failure handling through the CLI for both daemon backends.
+- [x] Verify dispatch and failure handling through the CLI for both daemon backends with simulated sockets.
 - [ ] Verify with both real browser builds that events from initial load are readable without replay. Check source locations when available, isolation from a second tab and a previous document, empty capture, and the error when capture is unavailable.
 
 ## Out of scope

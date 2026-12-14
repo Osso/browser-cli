@@ -6,15 +6,15 @@ Semantic find ranks already minimized candidate rows for [P1 agent automation](a
 
 ### Data and results
 
-- [ ] Send only the query and ordered candidate rows supplied by the caller. The caller must omit page references and selectors from those rows. An empty candidate list requires no credential read or request.
-- [ ] Return matching zero-based positions in model order. An empty result is valid. Reject the entire result if its JSON is malformed, if any position is not a nonnegative integer in bounds, or if any position occurs twice.
-- [ ] Require one complete assistant result with no tool call. Do not offer tools, execute model output, or activate any page control.
+- [x] Send only the query and ordered candidate rows supplied by the caller. The caller must omit page references and selectors from those rows. An empty candidate list requires no credential read or request.
+- [x] Return matching zero-based positions in model order. An empty result is valid. Reject the entire result if its JSON is malformed, if any position is not a nonnegative integer in bounds, or if any position occurs twice.
+- [x] Require one complete assistant result with no tool call. Do not offer tools, execute model output, or activate any page control.
 
 ### Proxy and credentials
 
-- [ ] Use only `http://192.168.2.149:8317/v1/chat/completions` with the model ID `explore` (`proxy/explore`). CLIProxyAPI owns model routing and fallback. Do not follow redirects, use an ambient HTTP proxy, or call model providers directly.
-- [ ] Read the bearer key only from the user-provisioned `$XDG_CONFIG_HOME/browser-cli/proxy.key`, or `~/.config/browser-cli/proxy.key` when `XDG_CONFIG_HOME` is unset, empty or relative. Do not read Pi credentials. Do not report key contents or raw responses in errors.
-- [ ] Bound the HTTP operation to 12 seconds. Retry connection failures and HTTP 429, 502, 503 and 504 at most twice with exponential backoff and jitter. Honor a delay in seconds from `Retry-After`; do not retry if the delay exceeds the budget or the header is not in seconds. Do not retry permanent errors, incomplete results or requests that time out after connection.
+- [x] Use only `http://192.168.2.149:8317/v1/chat/completions` with the model ID `explore` (`proxy/explore`). CLIProxyAPI owns model routing and fallback. Do not follow redirects, use an ambient HTTP proxy, or call model providers directly.
+- [x] Read the bearer key only from the user-provisioned `$XDG_CONFIG_HOME/browser-cli/proxy.key`, or `~/.config/browser-cli/proxy.key` when `XDG_CONFIG_HOME` is unset, empty or relative. Do not read Pi credentials. Do not report key contents or raw responses in errors.
+- [x] Bound the HTTP operation to 12 seconds. Retry connection failures and HTTP 429, 502, 503 and 504 at most twice with exponential backoff and jitter. Honor a delay in seconds from `Retry-After`; do not retry if the delay exceeds the budget or the header is not in seconds. Do not retry permanent errors, incomplete results or requests that time out after connection.
 
 ## How it works
 

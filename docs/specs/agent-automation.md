@@ -3,7 +3,7 @@
 This is the planned contract for `browser-cli`, starting with `--browser browser`.
 The CLI selects a background tab and reports results. The browser controls the
 page and records its events. See [backend selection and tab ownership](../../README.md#shared-browser-daemon).
-Unchecked items are requirements, not available commands. Examples of new syntax are proposals.
+Unchecked items still need acceptance evidence on one or more backends. Use `browser-cli --json capabilities` to check the selected backend. A daemon that lacks discovery returns an error, not a list of supported commands.
 
 ## What it must do
 

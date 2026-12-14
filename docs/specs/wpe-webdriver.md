@@ -35,7 +35,7 @@
 
 ## Known gaps (current cycle)
 
-- [ ] Exercise the blocked and ambiguous cases with a private real WPEWebDriver page in addition to the simulated driver.
+- [x] VERIFIED on 2026-12-14 with private WPEWebDriver and `BLOCKED_PAGE` in `tests/daemon_page.py`: ambiguous and read-only fills plus disabled and covered clicks all exited nonzero. The page reported `Values: fixed,first,second; Clicks: none`.
 
 ## Out of scope
 
