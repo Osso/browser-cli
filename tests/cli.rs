@@ -581,8 +581,8 @@ fn agent_runtime(name: &str) -> (std::path::PathBuf, UnixListener) {
 #[test]
 fn runtime_queries_both_daemons_without_reloading() {
     for (backend, (dir, listener)) in [
-        ("browser", browser_runtime("events")),
-        ("agent", agent_runtime("events")),
+        ("browser", browser_runtime("browser-events")),
+        ("agent", agent_runtime("agent-events")),
     ] {
         let env = [("XDG_RUNTIME_DIR", dir.to_str().unwrap())];
         let server = std::thread::spawn(move || {
