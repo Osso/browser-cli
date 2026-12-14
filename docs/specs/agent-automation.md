@@ -79,6 +79,8 @@ VERIFIED on 2026-12-14: the installed CLI from `b935c58` and private Chromium on
 
 VERIFIED on aso and agent-server with the installed Browser and Agent executables (SHA-256 prefixes `b299d91d` and `9dd5af43`): `--diagnostics-only` distinguished an HTTP 503, a dropped connection and a TLS failure, stripped private URL components and checked tab and document isolation. Unavailable console and exception queries failed explicitly. The headless Agent rejected attachment. This does not prove event capture or desktop file selection. On both builds the delayed page's unique element appeared before its cached title. The fixture checks the new page marker, URL and subsequent title separately.
 
+VERIFIED on 2026-12-14: the full private suite at `15069b0` failed 12 checks on each of those two daemon builds. Both reported success for a disabled click, sent the covered click to the overlay, wrote to a read-only field and changed the first duplicate input. Their compact snapshot found only Save and Help (2/6). Missing references prevented the semantic search and native action checks from reaching their targets. A failure in setup does not establish how the untested operation behaves.
+
 ### Baseline and acceptance fixtures
 
 VERIFIED on 2026-12-14: the installed CLI matched the release build in the
