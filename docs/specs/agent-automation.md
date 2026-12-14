@@ -21,7 +21,7 @@ Unchecked items are requirements, not available commands. Examples of new syntax
 - [ ] Show short actionable references with enough context to distinguish repeated labels, for example `@e2 button "Edit" in "Item B"`. Support selection by role and name as well as CSS.
 - [ ] A reference must identify the original element in the selected tab and document. After inserting a row, `click @e2` must still target B or fail as stale, never click A. Reject detached, replaced and previous-document references.
 - [ ] Support subtree snapshots, search with context and differences from the previous snapshot of the same document. Never compare unrelated tabs or documents.
-- [ ] For semantic search such as `browser-cli find "Shipping address"`, use `proxy/browser-cli` (CLIProxyAPI model ID `browser-cli`). The proxy owns model selection and fallback. Return matches with page context and actionable references; searching must not activate a control.
+- [ ] For semantic search such as `browser-cli find "Shipping address"`, reuse `proxy/explore` (CLIProxyAPI model ID `explore`). The proxy owns model selection and fallback. Return matches with page context and actionable references; searching must not activate a control.
 
 ### P2 — Complete common workflows without scripts
 
@@ -32,7 +32,8 @@ Unchecked items are requirements, not available commands. Examples of new syntax
 ### P3 — Diagnose a page from its own tab
 
 - [ ] **Browser dependency: error console.** `runtime console` must include page console messages, including `console.error`. `runtime exceptions` must report uncaught JavaScript errors. An error during initial page load must be readable after `open` without reloading or repeating the action.
-- [ ] Return message text, severity or event kind, and source URL, line and column when available. Distinguish no events from unavailable capture. Support machine-readable output. Never mix events from other tabs, private windows or the previous document.
+- [ ] On both `--browser browser` and `--browser agent`, use the selected tab and instance for `runtime_console` and `runtime_exceptions`. Return a JSON array for the current document only. Use `[]` for available capture with no events and an explicit error when capture is unavailable. Never mix events from other tabs, private windows or the previous document.
+- [ ] Report console `type` and `text`, or exception `message`, plus `url`, `lineNumber` and `columnNumber` when available. Support machine-readable output.
 - [ ] Report failed requests and HTTP response status when available. Distinguish a connection failure from an HTTP error response and from unavailable status data.
 - [ ] Support element screenshots, lossless output, adjustable JPEG quality and annotations that correspond to snapshot references.
 
@@ -82,7 +83,7 @@ WPE WebKit. The running desktop executable differed, but contained the same
 
 ## Known gaps (current cycle)
 
-- [ ] Agree on the browser's shared-tab error-console contract and prove it with the installed CLI. Start this dependency in parallel with P0; it need not wait for P3.
+- [ ] Prove the agreed shared-tab error-console contract on both browser builds with the installed CLI. Start this dependency in parallel with P0; it need not wait for P3.
 - [ ] Turn the private-seat survey cases into regression tests alongside each change. Record wrong-target actions, false successes, controls found, output bytes and commands per workflow.
 
 ## Out of scope
