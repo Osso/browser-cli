@@ -168,6 +168,17 @@ pub async fn run(
     }
 }
 
+async fn require_snapshot_refs(backend: SharedBackend) -> Result<()> {
+    let operations = capabilities(backend).await?;
+    if !operations.iter().any(|op| op == "snapshot_refs") {
+        bail!(
+            "{} daemon lacks snapshot_refs support for --scope, --diff and find",
+            backend.flag_name()
+        );
+    }
+    Ok(())
+}
+
 async fn search(
     backend: SharedBackend,
     selection: TargetSelection,
@@ -175,6 +186,7 @@ async fn search(
     json: bool,
 ) -> Result<()> {
     let (tab, instance) = resolve_tab(backend, selection).await?;
+    require_snapshot_refs(backend).await?;
     let result = send(backend, tab, "snapshot", "", instance.as_deref()).await?;
     let text = result
         .as_str()
@@ -390,6 +402,10 @@ async fn run_page_command(
 ) -> Result<()> {
     let (tab_id, instance) = resolve_tab(backend, selection).await?;
     let (name, argument) = command_request(backend, command)?;
+    // Older daemons ignore snapshot arguments and return the whole document.
+    if name == "snapshot" && !argument.is_empty() {
+        require_snapshot_refs(backend).await?;
+    }
     let result = send(backend, tab_id, name, &argument, instance.as_deref()).await?;
     print_page_result(name, &result, json)
 }

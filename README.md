@@ -95,7 +95,7 @@ Use `--diagnostics-only` for HTTP, network, TLS and viewport image checks in dis
 
 ## Backend capabilities
 
-`browser-cli --json capabilities` reports `backend` and `commands` without opening a tab. For `browser` and `agent`, this queries the running daemon. An older daemon without discovery returns an error. For `chromium` and `wpe` the list describes CLI driver support, not browser availability. A listed command can still require a selected tab, a configured client key, or permission.
+`browser-cli --json capabilities` reports `backend` and `commands` without opening a tab. For `browser` and `agent`, this queries the running daemon. An older daemon without discovery returns an error. For `chromium` and `wpe` the list describes CLI driver support, not browser availability. A listed command can still require a selected tab, a configured client key, or permission. Daemon `snapshot -ic --scope`, `snapshot -ic --diff` and `find` require the daemon to advertise `snapshot_refs`. Without it, the CLI fails before requesting a snapshot. Plain `snapshot -ic` does not require references.
 
 ## Shared browser daemon
 

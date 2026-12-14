@@ -678,6 +678,16 @@ def check_diagnostics(page, other, backend, tls):
                 and "unavailable" in result.stderr,
                 result,
             )
+    if "snapshot --scope" not in commands:
+        for flags in (("--scope", "#missing"), ("--diff",)):
+            result = page.run("snapshot", "-ic", *flags)
+            require(
+                result.returncode
+                and not result.stdout
+                and "snapshot_refs" in result.stderr,
+                result,
+            )
+        print("  unsupported scope and diff rejected without returning full snapshots")
     if backend == "agent":
         require("attach" not in commands, commands)
         result = page.run("attach", "#upload")

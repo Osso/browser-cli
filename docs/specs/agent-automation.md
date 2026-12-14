@@ -20,7 +20,7 @@ Unchecked items still need acceptance evidence on one or more backends. Use `bro
 - [ ] Include labeled text fields, text areas, selects, checkboxes, radio buttons, links, buttons and equivalent interactive roles in `snapshot -ic`. Report accessible names and relevant states such as checked, selected, disabled and read-only.
 - [ ] Show short actionable references with enough context to distinguish repeated labels, for example `@e2 button "Edit" in "Item B"`. Support selection by role and name as well as CSS.
 - [ ] A reference must identify the original element in the selected tab and document. After inserting a row, `click @e2` must still target B or fail as stale, never click A. Reject detached, replaced and previous-document references.
-- [ ] Support subtree snapshots, search with context and differences from the previous snapshot of the same document. Never compare unrelated tabs or documents.
+- [ ] Support subtree snapshots, search with context and differences from the previous snapshot of the same document. Never compare unrelated tabs or documents. Require advertised `snapshot_refs` before daemon scope, diff or semantic search. Do not report an unfiltered legacy snapshot as a scoped result or a diff.
 - [ ] For semantic search such as `browser-cli find "Shipping address"`, reuse `proxy/explore` (CLIProxyAPI model ID `explore`). The proxy owns model selection and fallback. Return matches with page context and actionable references; searching must not activate a control.
 
 ### P2 — Complete common workflows without scripts
