@@ -11,11 +11,14 @@ pub async fn cmd_runtime(
     action: &crate::RuntimeCommand,
     json: bool,
 ) -> Result<()> {
-    let (kind, reload, wait_ms) = match action {
-        crate::RuntimeCommand::Console { reload, wait_ms } => ("console", *reload, *wait_ms),
-        crate::RuntimeCommand::Exceptions { reload, wait_ms } => ("exceptions", *reload, *wait_ms),
-    };
-    let events = collect_runtime_events(config, kind, reload, wait_ms).await?;
+    let (kind, options) = action.parts();
+    let events = collect_runtime_events(
+        config,
+        kind,
+        options.reload,
+        options.wait_ms.unwrap_or(1500),
+    )
+    .await?;
     print_runtime_events(kind, &events, json, io::stdout().lock())
 }
 

@@ -578,6 +578,88 @@ fn agent_runtime(name: &str) -> (std::path::PathBuf, UnixListener) {
     backend_runtime(name, "browser-agent")
 }
 
+#[test]
+fn runtime_queries_both_daemons_without_reloading() {
+    for (backend, (dir, listener)) in [
+        ("browser", browser_runtime("events")),
+        ("agent", agent_runtime("events")),
+    ] {
+        let env = [("XDG_RUNTIME_DIR", dir.to_str().unwrap())];
+        let server = std::thread::spawn(move || {
+            reply_to_browser_request(
+                &listener,
+                serde_json::json!({"tab":17,"command":"runtime_console","argument":""}),
+                serde_json::json!([{"type":"error","text":"load-marker","lineNumber":4}]),
+            );
+            reply_to_browser_request(
+                &listener,
+                serde_json::json!({"tab":17,"command":"runtime_exceptions","argument":""}),
+                serde_json::json!([]),
+            );
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            std::io::BufReader::new(&stream)
+                .read_line(&mut line)
+                .unwrap();
+            writeln!(
+                stream,
+                "{}",
+                serde_json::json!({"ok":false,"error":"unavailable"})
+            )
+            .unwrap();
+        });
+        let call = |kind| {
+            browser_cli(
+                &[
+                    "--browser",
+                    backend,
+                    "--tab",
+                    "17",
+                    "--json",
+                    "runtime",
+                    kind,
+                ],
+                &env,
+            )
+        };
+        let output = call("console");
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+            serde_json::json!([{"type":"error","text":"load-marker","lineNumber":4}])
+        );
+        let empty = call("exceptions");
+        assert!(empty.status.success(), "{empty:?}");
+        assert_eq!(empty.stdout, b"[]\n");
+        let unavailable = call("exceptions");
+        assert!(!unavailable.status.success());
+        assert!(unavailable.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&unavailable.stderr).contains("capture unavailable"));
+        server.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn runtime_daemon_rejects_cdp_options_before_connecting() {
+    for option in ["--reload", "--wait-ms=1500"] {
+        let out = browser_cli(
+            &[
+                "--browser",
+                "agent",
+                "--tab",
+                "1",
+                "runtime",
+                "console",
+                option,
+            ],
+            &[],
+        );
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("require --browser chromium"));
+    }
+}
+
 fn enpass_call(
     options: &[&str],
     origin: &str,

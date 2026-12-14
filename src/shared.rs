@@ -146,6 +146,7 @@ pub async fn run(
             take_screenshot(backend, selection, &path, full).await
         }
         Command::Wait(args) => wait_command(backend, selection, args).await,
+        Command::Runtime { action } => read_runtime(backend, selection, action, json).await,
         command => run_page_command(backend, command, selection, json).await,
     }
 }
@@ -342,6 +343,26 @@ async fn switch_browser_session(
         )
     })?;
     switch_session(backend, &session, index).await
+}
+
+async fn read_runtime(
+    backend: SharedBackend,
+    selection: TargetSelection,
+    action: crate::RuntimeCommand,
+    json: bool,
+) -> Result<()> {
+    let (kind, options) = action.parts();
+    if options.reload || options.wait_ms.is_some() {
+        bail!(
+            "--reload and --wait-ms require --browser chromium; daemon queries read the current document without replay"
+        );
+    }
+    let (tab, instance) = resolve_tab(backend, selection).await?;
+    let name = format!("runtime_{kind}");
+    let result = send(backend, tab, &name, "", instance.as_deref())
+        .await
+        .with_context(|| format!("Runtime {kind} capture unavailable for the selected document"))?;
+    crate::runtime::print_daemon_events(kind, &result, json)
 }
 
 async fn run_page_command(

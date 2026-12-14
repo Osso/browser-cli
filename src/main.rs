@@ -182,24 +182,29 @@ enum Command {
 
 #[derive(Subcommand)]
 pub enum RuntimeCommand {
-    /// Capture console API calls
-    Console {
-        /// Reload the page before collecting events
-        #[arg(long)]
-        reload: bool,
-        /// Milliseconds to collect events
-        #[arg(long, default_value_t = 1500)]
-        wait_ms: u64,
-    },
-    /// Capture runtime exceptions
-    Exceptions {
-        /// Reload the page before collecting events
-        #[arg(long)]
-        reload: bool,
-        /// Milliseconds to collect events
-        #[arg(long, default_value_t = 1500)]
-        wait_ms: u64,
-    },
+    /// Read current-document console messages (Chromium: collect live events)
+    Console(RuntimeOptions),
+    /// Read current-document exceptions (Chromium: collect live events)
+    Exceptions(RuntimeOptions),
+}
+
+#[derive(Args)]
+pub struct RuntimeOptions {
+    /// Chromium only: reload the page before collecting events
+    #[arg(long)]
+    reload: bool,
+    /// Chromium only: milliseconds to collect events (default 1500)
+    #[arg(long)]
+    wait_ms: Option<u64>,
+}
+
+impl RuntimeCommand {
+    fn parts(&self) -> (&'static str, &RuntimeOptions) {
+        match self {
+            Self::Console(options) => ("console", options),
+            Self::Exceptions(options) => ("exceptions", options),
+        }
+    }
 }
 
 #[derive(Subcommand)]

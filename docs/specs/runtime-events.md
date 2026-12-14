@@ -23,11 +23,13 @@
 
 ## Implementation inventory
 
+- `src/shared.rs` — selected-tab queries without reload or event replay. `--reload` and `--wait-ms` require Chromium.
 - `src/runtime.rs` — daemon result decoding and validation, shared presentation, and CDP event collection and conversion.
 
 ## Tests asserting this spec
 
-- `src/runtime.rs`, `runtime::tests` — daemon result decoding, ordered text and JSON output, empty results, malformed results with no partial output, and CDP console and exception conversion and text output. Pending execution after CLI integration.
+- `src/runtime.rs`, `runtime::tests` — daemon result decoding, ordered text and JSON output, empty results, malformed results with no partial output, and CDP console and exception conversion and text output.
+- `tests/cli.rs`, `runtime_*` — daemon request names and selected tab, empty vs unavailable capture and rejection of CDP options.
 
 ## Known gaps (current cycle)
 
