@@ -5,13 +5,19 @@ use tokio::{
 };
 
 const HEADER_END: &[u8] = b"\r\n\r\n";
+type Reply = (&'static str, Value);
+type CapturedRequest = (String, Value);
 
 /// Reads one HTTP request; returns its path and JSON body (Null when empty).
-async fn read_json_request(stream: &mut TcpStream) -> (String, Value) {
+async fn read_json_request(stream: &mut TcpStream) -> CapturedRequest {
     let mut request = Vec::new();
     let mut chunk = [0_u8; 4096];
     while !request.windows(4).any(|w| w == HEADER_END) {
         let read = stream.read(&mut chunk).await.unwrap();
+        assert!(
+            read > 0,
+            "connection closed before the full request arrived"
+        );
         request.extend_from_slice(&chunk[..read]);
     }
     let text = String::from_utf8_lossy(&request).into_owned();
@@ -28,6 +34,10 @@ async fn read_json_request(stream: &mut TcpStream) -> (String, Value) {
         .unwrap_or(0);
     while request.len() < header_end + length {
         let read = stream.read(&mut chunk).await.unwrap();
+        assert!(
+            read > 0,
+            "connection closed before the full request arrived"
+        );
         request.extend_from_slice(&chunk[..read]);
     }
     let body = if length > 0 {
@@ -39,9 +49,15 @@ async fn read_json_request(stream: &mut TcpStream) -> (String, Value) {
 }
 
 async fn write_json_response(stream: &mut TcpStream, body: &Value) {
+    let status = match body.pointer("/value/error").and_then(Value::as_str) {
+        Some("invalid selector") => "400 Bad Request",
+        Some("stale element reference") => "404 Not Found",
+        Some(error) => panic!("no fixture status for {error}"),
+        None => "200 OK",
+    };
     let bytes = serde_json::to_vec(body).unwrap();
     let head = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         bytes.len()
     );
     stream.write_all(head.as_bytes()).await.unwrap();
@@ -50,8 +66,8 @@ async fn write_json_response(stream: &mut TcpStream, body: &Value) {
 
 async fn response(
     listener: TcpListener,
-    replies: Vec<(&'static str, Value)>,
-) -> Vec<(String, Value)> {
+    replies: impl IntoIterator<Item = Reply>,
+) -> Vec<CapturedRequest> {
     let mut requests = Vec::new();
     for (expected_path, body) in replies {
         let (mut stream, _) = listener.accept().await.unwrap();
@@ -252,40 +268,59 @@ fn named_session_refuses_a_different_driver_port() {
     );
 }
 
-#[tokio::test]
-async fn navigation_and_element_actions_use_w3c_endpoints() {
+async fn start_action_driver(
+    replies: impl IntoIterator<Item = Reply, IntoIter: Send> + Send + 'static,
+) -> (Driver, tokio::task::JoinHandle<Vec<CapturedRequest>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let replies = vec![
-        ("/url", json!({"value":null})),
-        (
-            "/element",
-            json!({"value":{"element-6066-11e4-a52e-4f735466cecf":"e1"}}),
-        ),
-        ("/element/e1/clear", json!({"value":null})),
-        ("/element/e1/value", json!({"value":null})),
-        (
-            "/element",
-            json!({"value":{"element-6066-11e4-a52e-4f735466cecf":"e1"}}),
-        ),
-        ("/element/e1/value", json!({"value":null})),
-        (
-            "/element",
-            json!({"value":{"element-6066-11e4-a52e-4f735466cecf":"e1"}}),
-        ),
-        ("/element/e1/click", json!({"value":null})),
-        (
-            "/element/active",
-            json!({"value":{"element-6066-11e4-a52e-4f735466cecf":"e1"}}),
-        ),
-        ("/element/e1/value", json!({"value":null})),
-    ];
-    let server = tokio::spawn(response(listener, replies));
     let driver = Driver {
         client: reqwest::Client::new(),
         base: format!("http://{addr}"),
         session_id: "session-a".into(),
     };
+    (driver, tokio::spawn(response(listener, replies)))
+}
+
+fn element_ref(id: &str) -> Value {
+    json!({(ELEMENT_KEY): id})
+}
+
+fn probe_replies(probe: Value) -> [Reply; 4] {
+    [
+        ("/elements", json!({"value": [element_ref("e1")]})),
+        ("/element/e1/displayed", json!({"value": true})),
+        ("/element/e1/enabled", json!({"value": true})),
+        ("/execute/sync", json!({"value": probe})),
+    ]
+}
+
+fn ready_probe(left: u32) -> Value {
+    json!({"state": "ready", "bounds": [left, 20, 100, 40]})
+}
+
+fn stable_element_replies() -> impl Iterator<Item = Reply> {
+    [ready_probe(10), ready_probe(10)]
+        .into_iter()
+        .flat_map(probe_replies)
+}
+
+#[tokio::test]
+async fn navigation_and_element_actions_use_w3c_endpoints() {
+    let mut replies = vec![("/url", json!({"value": null}))];
+    replies.extend(stable_element_replies());
+    replies.extend([
+        ("/element/e1/clear", json!({"value": null})),
+        ("/element/e1/value", json!({"value": null})),
+    ]);
+    replies.extend(stable_element_replies());
+    replies.push(("/element/e1/value", json!({"value": null})));
+    replies.extend(stable_element_replies());
+    replies.extend([
+        ("/element/e1/click", json!({"value": null})),
+        ("/element/active", json!({"value": element_ref("e1")})),
+        ("/element/e1/value", json!({"value": null})),
+    ]);
+    let (driver, server) = start_action_driver(replies).await;
 
     driver.navigate("https://example.test").await.unwrap();
     send_text(&driver, "#email", "reader@example.test", true)
@@ -297,14 +332,179 @@ async fn navigation_and_element_actions_use_w3c_endpoints() {
 
     let requests = server.await.unwrap();
     assert_eq!(requests[0].1, json!({"url":"https://example.test"}));
+    let selectors: Vec<_> = requests
+        .iter()
+        .filter(|(path, _)| path.ends_with("/elements"))
+        .map(|(_, body)| body.clone())
+        .collect();
+    let email = json!({"using":"css selector", "value":"#email"});
+    let submit = json!({"using":"css selector", "value":"button[type=submit]"});
     assert_eq!(
-        requests[1].1,
-        json!({"using":"css selector","value":"#email"})
+        selectors,
+        [
+            email.clone(),
+            email.clone(),
+            email.clone(),
+            email,
+            submit.clone(),
+            submit
+        ]
     );
-    assert_eq!(requests[3].1["text"], "reader@example.test");
-    assert_eq!(requests[5].1["text"], "!");
-    assert_eq!(requests[7].0.rsplit('/').next(), Some("click"));
-    assert_eq!(requests[9].1["text"], "\u{e007}");
+    let probe_args: Vec<_> = requests
+        .iter()
+        .filter(|(path, _)| path.ends_with("/execute/sync"))
+        .map(|(_, body)| body["args"].clone())
+        .collect();
+    let text = json!([element_ref("e1"), true]);
+    let click = json!([element_ref("e1"), false]);
+    assert_eq!(
+        probe_args,
+        [
+            text.clone(),
+            text.clone(),
+            text.clone(),
+            text,
+            click.clone(),
+            click
+        ]
+    );
+    let typed: Vec<_> = requests
+        .iter()
+        .filter(|(path, _)| path.ends_with("/value"))
+        .map(|(_, body)| &body["text"])
+        .collect();
+    assert_eq!(
+        typed,
+        [
+            &json!("reader@example.test"),
+            &json!("!"),
+            &json!("\u{e007}")
+        ]
+    );
+}
+
+#[tokio::test]
+async fn ambiguous_selector_rejects_click_fill_and_type_without_dispatch() {
+    for command in [
+        Command::Click {
+            selector: ".duplicate".into(),
+        },
+        Command::Fill {
+            selector: ".duplicate".into(),
+            text: "hello".into(),
+        },
+        Command::Type {
+            selector: ".duplicate".into(),
+            text: "hello".into(),
+        },
+    ] {
+        let (driver, server) = start_action_driver([(
+            "/elements",
+            json!({"value": [element_ref("e1"), element_ref("e2")]}),
+        )])
+        .await;
+        let error = dispatch(command, &driver, "fixture", false)
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("ambiguous (2 matches)"),
+            "{error:#}"
+        );
+        let requests = server.await.unwrap();
+        assert_eq!(
+            requests[0].1,
+            json!({"using":"css selector", "value":".duplicate"})
+        );
+    }
+}
+
+#[tokio::test]
+async fn fill_rejects_read_only_and_unsupported_targets_before_clear() {
+    for (state, expected) in [
+        ("read_only", "read-only"),
+        ("not_editable", "not a supported text-editable element"),
+    ] {
+        let (driver, server) = start_action_driver(probe_replies(json!({"state": state}))).await;
+        let error = send_text(&driver, "#field", "hello", true)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains(expected), "{error:#}");
+        server.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn click_times_out_without_dispatch_when_the_center_stays_blocked() {
+    let replies = probe_replies(json!({"state": "obscured"}))
+        .into_iter()
+        .cycle();
+    let (driver, server) = start_action_driver(replies).await;
+    let error = click_element(&driver, "#blocked").await.unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("element does not receive pointer events"),
+        "{error:#}"
+    );
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test]
+async fn click_waits_for_a_displayed_enabled_unobscured_element_with_stable_bounds() {
+    let mut replies = vec![
+        ("/elements", json!({"value": []})),
+        ("/elements", json!({"value": [element_ref("e1")]})),
+        ("/element/e1/displayed", json!({"value": false})),
+        ("/elements", json!({"value": [element_ref("e1")]})),
+        ("/element/e1/displayed", json!({"value": true})),
+        ("/element/e1/enabled", json!({"value": false})),
+    ];
+    for probe in [
+        json!({"state": "outside_viewport"}),
+        json!({"state": "obscured"}),
+        ready_probe(10),
+        ready_probe(30),
+        ready_probe(30),
+    ] {
+        replies.extend(probe_replies(probe));
+    }
+    replies.push(("/element/e1/click", json!({"value": null})));
+    let (driver, server) = start_action_driver(replies).await;
+    click_element(&driver, "#delayed").await.unwrap();
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn invalid_selector_surfaces_the_driver_error_without_retry() {
+    let (driver, server) = start_action_driver([(
+        "/elements",
+        json!({"value": {"error": "invalid selector", "message": "Invalid CSS"}}),
+    )])
+    .await;
+    let error = click_element(&driver, "[").await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "WPE WebDriver invalid selector: Invalid CSS"
+    );
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn fill_does_not_replay_after_native_send_keys_fails() {
+    let replies: Vec<_> = stable_element_replies().chain([
+        ("/element/e1/clear", json!({"value": null})),
+        ("/element/e1/value", json!({"value": {"error": "stale element reference", "message": "Element replaced"}})),
+    ]).collect();
+    let (driver, server) = start_action_driver(replies).await;
+    let error = send_text(&driver, "#field", "hello", true)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "WPE WebDriver stale element reference: Element replaced"
+    );
+    server.await.unwrap();
 }
 
 #[test]

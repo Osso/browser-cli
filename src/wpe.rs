@@ -1,8 +1,65 @@
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+use tokio::time::{Duration, sleep, timeout};
 
 use crate::{Command, GetCommand};
+
+const ACTION_TIMEOUT: Duration = Duration::from_millis(1500);
+const ACTION_PROBE_INTERVAL: Duration = Duration::from_millis(50);
+const ELEMENT_KEY: &str = "element-6066-11e4-a52e-4f735466cecf";
+const ACTION_PROBE_SCRIPT: &str = r#"
+const [element, textAction] = arguments;
+if (textAction) {
+    const textInputTypes = ["text", "search", "tel", "url", "email", "password", "number",
+                            "date", "month", "week", "time", "datetime-local"];
+    const editable = element instanceof HTMLInputElement ? textInputTypes.includes(element.type)
+        : element instanceof HTMLTextAreaElement || element.isContentEditable;
+    if (!editable) return {state: "not_editable"};
+    if (element.readOnly || element.getAttribute("aria-readonly") === "true") {
+        return {state: "read_only"};
+    }
+}
+if (element.getAttribute("aria-disabled") === "true") return {state: "disabled"};
+
+// Use the center of the first client rect clipped to the viewport, as for WebDriver click.
+const rect = element.getClientRects()[0];
+if (!rect || rect.width <= 0 || rect.height <= 0) return {state: "no_bounds"};
+const left = Math.max(0, rect.left);
+const top = Math.max(0, rect.top);
+const right = Math.min(window.innerWidth, rect.right);
+const bottom = Math.min(window.innerHeight, rect.bottom);
+if (right <= left || bottom <= top) {
+    element.scrollIntoView({block: "center", inline: "center", behavior: "instant"});
+    return {state: "outside_viewport"};
+}
+const hit = document.elementFromPoint(Math.floor((left + right) / 2), Math.floor((top + bottom) / 2));
+if (!element.contains(hit)) return {state: "obscured"};
+return {state: "ready", bounds: [rect.left, rect.top, rect.width, rect.height]};
+"#;
+
+#[derive(PartialEq)]
+struct ActionSample {
+    id: String,
+    bounds: [f64; 4],
+}
+
+enum ActionProbe {
+    Ready(ActionSample),
+    Pending(&'static str),
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+enum ElementProbe {
+    Ready { bounds: [f64; 4] },
+    Disabled,
+    NoBounds,
+    OutsideViewport,
+    Obscured,
+    ReadOnly,
+    NotEditable,
+}
 
 #[derive(serde::Deserialize, serde::Serialize)]
 struct WpeSessionRecord {
@@ -77,6 +134,109 @@ impl Driver {
             .and_then(Value::as_str)
             .map(str::to_owned)
             .context("WPE WebDriver did not return an element handle")
+    }
+
+    async fn find_unique_action_element(&self, selector: &str) -> Result<Option<String>> {
+        let result = self
+            .request(
+                reqwest::Method::POST,
+                &self.session_path("elements"),
+                Some(json!({"using": "css selector", "value": selector})),
+            )
+            .await?;
+        let elements = result["value"]
+            .as_array()
+            .context("WPE WebDriver did not return a list of element handles")?;
+        match elements.as_slice() {
+            [] => Ok(None),
+            [element] => Ok(Some(
+                element[ELEMENT_KEY]
+                    .as_str()
+                    .context("WPE WebDriver did not return an element handle")?
+                    .to_owned(),
+            )),
+            _ => bail!(
+                "WPE selector {selector:?} is ambiguous ({} matches)",
+                elements.len()
+            ),
+        }
+    }
+
+    async fn query_element_flag(&self, id: &str, flag: &str) -> Result<bool> {
+        let result = self
+            .request(
+                reqwest::Method::GET,
+                &self.session_path(&format!("element/{id}/{flag}")),
+                None,
+            )
+            .await?;
+        result["value"]
+            .as_bool()
+            .with_context(|| format!("WPE WebDriver did not return a Boolean for {flag}"))
+    }
+
+    async fn probe_action_element(&self, selector: &str, text_action: bool) -> Result<ActionProbe> {
+        let Some(id) = self.find_unique_action_element(selector).await? else {
+            return Ok(ActionProbe::Pending("no matching element"));
+        };
+        if !self.query_element_flag(&id, "displayed").await? {
+            return Ok(ActionProbe::Pending("element is not displayed"));
+        }
+        if !self.query_element_flag(&id, "enabled").await? {
+            return Ok(ActionProbe::Pending("element is disabled"));
+        }
+        match self.query_action_geometry(&id, text_action).await? {
+            ElementProbe::Ready { bounds } => Ok(ActionProbe::Ready(ActionSample { id, bounds })),
+            ElementProbe::Disabled => Ok(ActionProbe::Pending("element is disabled")),
+            ElementProbe::NoBounds => Ok(ActionProbe::Pending("element has no visible bounds")),
+            ElementProbe::OutsideViewport => {
+                Ok(ActionProbe::Pending("element is outside the viewport"))
+            }
+            ElementProbe::Obscured => Ok(ActionProbe::Pending(
+                "element does not receive pointer events",
+            )),
+            ElementProbe::ReadOnly => bail!("WPE element for {selector:?} is read-only"),
+            ElementProbe::NotEditable => {
+                bail!("WPE element for {selector:?} is not a supported text-editable element")
+            }
+        }
+    }
+
+    async fn query_action_geometry(&self, id: &str, text_action: bool) -> Result<ElementProbe> {
+        let result = self
+            .request(
+                reqwest::Method::POST,
+                &self.session_path("execute/sync"),
+                Some(json!({"script": ACTION_PROBE_SCRIPT, "args": [{(ELEMENT_KEY): id}, text_action]})),
+            )
+            .await?;
+        serde_json::from_value(result["value"].clone())
+            .context("WPE WebDriver returned invalid action readiness data")
+    }
+
+    async fn await_action_element(&self, selector: &str, text_action: bool) -> Result<String> {
+        let mut waiting_for = "readiness probe did not complete";
+        timeout(ACTION_TIMEOUT, async {
+            let mut previous = None;
+            loop {
+                match self.probe_action_element(selector, text_action).await? {
+                    ActionProbe::Ready(sample) if previous.as_ref() == Some(&sample) => {
+                        return Ok(sample.id);
+                    }
+                    ActionProbe::Ready(sample) => {
+                        previous = Some(sample);
+                        waiting_for = "element bounds did not stabilize";
+                    }
+                    ActionProbe::Pending(reason) => {
+                        previous = None;
+                        waiting_for = reason;
+                    }
+                }
+                sleep(ACTION_PROBE_INTERVAL).await;
+            }
+        })
+        .await
+        .with_context(|| format!("WPE element for {selector:?} is not ready: {waiting_for}"))?
     }
 
     async fn element_command(&self, id: &str, command: &str, body: Option<Value>) -> Result<Value> {
@@ -400,7 +560,7 @@ async fn close_session(driver: &Driver, session: &str) -> Result<()> {
 }
 
 async fn click_element(driver: &Driver, selector: &str) -> Result<()> {
-    let id = driver.element(selector).await?;
+    let id = driver.await_action_element(selector, false).await?;
     driver
         .element_command(&id, "click", Some(json!({})))
         .await?;
@@ -429,7 +589,7 @@ async fn press_key(driver: &Driver, key: &str) -> Result<()> {
 }
 
 async fn send_text(driver: &Driver, selector: &str, text: &str, clear: bool) -> Result<()> {
-    let id = driver.element(selector).await?;
+    let id = driver.await_action_element(selector, true).await?;
     if clear {
         driver
             .element_command(&id, "clear", Some(json!({})))

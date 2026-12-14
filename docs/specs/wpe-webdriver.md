@@ -9,6 +9,9 @@
 - [x] Require a named `--session` or `BROWSER_CLI_SESSION`; keep each name bound to its own WebDriver session and serialize commands for that name.
 - [x] Require `--tab <handle>` when a named session has multiple window handles; reject handles outside that session.
 - [x] Support navigation, URL/title/text, CSS click/fill/type, active-element key press, selector/millisecond wait, interactive DOM label snapshot, and session close.
+- [ ] Before native CSS click/fill/type, require exactly one match in the selected window. Multiple matches, invalid CSS, and unsupported probe responses fail without dispatch.
+- [ ] Within a 1.5-second readiness budget, require a displayed, enabled target with two consecutive matching bounds samples for the same element and a center that receives pointer events. A wholly offscreen target can be scrolled into view before sampling again.
+- [ ] Fill/type require a writable text input, textarea, or content-editable element. Reject read-only and unsupported targets before native clear or send keys. Click, clear, and send keys are not replayed after dispatch.
 - [x] Label snapshot output as an interactive DOM label list, not a full accessibility tree; `--compact` uses compact JSON formatting.
 - [x] Return explicit unsupported-command errors without CDP fallback.
 - [x] Exercise W3C session capabilities, navigation, native element actions, and explicit window selection with a simulated loopback driver.
@@ -22,17 +25,19 @@
 ## Implementation inventory
 
 - `src/main.rs` — backend and explicit WPE port selection.
-- `src/wpe.rs` — W3C transport, named-session isolation, supported commands, and simulated-driver tests.
+- `src/wpe.rs` — W3C transport, named-session isolation, and supported commands.
 
 ## Tests asserting this spec
 
-- `src/wpe.rs` — loopback HTTP fixtures check session capabilities, navigation, URL/title/text getters, fill/type/click/press endpoints, and window selection; local tests check session-file separation, driver-port binding, command locking, wrong-handle rejection, and compact snapshot serialization.
+- `src/wpe/tests.rs` — loopback HTTP fixtures check session capabilities, navigation, URL/title/text getters, fill/type/click/press endpoints, and window selection; local tests check session-file separation, driver-port binding, command locking, wrong-handle rejection, and compact snapshot serialization.
+- `src/wpe/tests.rs` — added loopback fixtures for unique selection, invalid CSS, blocked and delayed readiness, read-only and unsupported text targets, native action success, and no replay after native failure. Execution is pending integration; these fixtures simulate script replies and do not prove browser behavior.
 - `tests/cli.rs` — command-process tests check explicit WPE port selection and unsupported-command failure before driver connection.
 
 ## Known gaps (current cycle)
 
-- None.
+- [ ] Run the new loopback action fixtures after integration.
+- [ ] Confirm the readiness script with real WPEWebDriver; the loopback fixtures only verify the protocol and dispatch decisions.
 
 ## Out of scope
 
-- Chromium automation changes, CDP features, accessibility-tree snapshots, broker integration, screenshots, JavaScript evaluation, tab management, URL/load-state waits, and remote/non-loopback drivers.
+- Chromium automation changes, CDP features, accessibility-tree snapshots, broker integration, screenshots, user-supplied JavaScript evaluation, tab management, URL/load-state waits, and remote/non-loopback drivers.
