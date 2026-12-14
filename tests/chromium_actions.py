@@ -1,15 +1,15 @@
 """Run with python tests/chromium_actions.py target/debug/browser-cli."""
 
-from contextlib import contextmanager
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
+from pathlib import Path
 from urllib.parse import quote
-from urllib.request import build_opener, ProxyHandler
+from urllib.request import ProxyHandler, build_opener
 
 PAGE = """<!doctype html><style>
 #covered,#overlay {position:absolute;top:200px;left:20px;width:100px;height:50px}
@@ -60,7 +60,12 @@ def live_target(profile, chrome):
 def exercise(command, env, root):
     def call(*args, error=None):
         result = subprocess.run(
-            [*command, *args], env=env, capture_output=True, text=True, timeout=10
+            [*command, *args],
+            check=False,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
         )
         if error:
             assert result.returncode != 0 and error in result.stderr, (args, result)

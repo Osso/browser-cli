@@ -1,10 +1,10 @@
 """Run with python3 -B tests/chromium_failures.py target/debug/browser-cli."""
 
+import json
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import json
-import sys
 from threading import Thread
 from urllib.parse import urlsplit
 

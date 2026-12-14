@@ -1,19 +1,20 @@
 """Start the installed browser on a disposable headless seat for CLI acceptance."""
 
 import argparse
-from contextlib import contextmanager
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
+from pathlib import Path
 
 
 def call(seat, args, *command):
     env = {name: seat.env[name] for name in ("XDG_RUNTIME_DIR", "XDG_STATE_HOME")}
     result = subprocess.run(
         [args.binary, "--browser", args.browser, "--session", "fixture", *command],
+        check=False,
         env=env,
         capture_output=True,
         text=True,

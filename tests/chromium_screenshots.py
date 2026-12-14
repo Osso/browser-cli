@@ -5,9 +5,8 @@ import io
 import json
 import sys
 
-from PIL import Image, ImageChops
-
 from chromium_controls import Page, control, private_chromium
+from PIL import Image, ImageChops
 
 WHITE = (255, 255, 255)
 GREEN = (40, 112, 72)

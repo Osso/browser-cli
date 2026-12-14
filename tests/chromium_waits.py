@@ -9,7 +9,12 @@ from chromium_actions import private_chromium
 def exercise(command, env, root):
     def call(*args, error=None):
         result = subprocess.run(
-            [*command, *args], env=env, capture_output=True, text=True, timeout=6
+            [*command, *args],
+            check=False,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=6,
         )
         if error:
             assert result.returncode and error in result.stderr and not result.stdout, (

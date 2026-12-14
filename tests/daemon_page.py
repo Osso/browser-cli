@@ -315,6 +315,7 @@ class Page:
         self.calls += 1
         return subprocess.run(
             [*self.command, *args],
+            check=False,
             env=self.env,
             capture_output=True,
             encoding="utf-8",

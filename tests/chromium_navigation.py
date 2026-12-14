@@ -1,8 +1,8 @@
 """Check both background tab creation and existing-tab navigation on loopback."""
 
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from time import sleep
 

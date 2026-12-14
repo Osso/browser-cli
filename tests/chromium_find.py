@@ -2,9 +2,9 @@
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 from chromium_actions import private_chromium
 from chromium_controls import Page, control
@@ -26,6 +26,7 @@ def exercise(page):
     config = os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))
     result = subprocess.run(
         [*page.command, "--json", "find", "Shipping address"],
+        check=False,
         env={**page.env, "XDG_CONFIG_HOME": config},
         capture_output=True,
         text=True,
