@@ -138,12 +138,11 @@ def check_scope(page):
         (row["ref"], row["role"], row["label"]) == (buttons[save], "button", "Saved"),
         row,
     )
-    check_private_descriptions(page)
-
-
-def check_private_descriptions(page):
     page.open("private-fields.html")
-    rows = page.snapshot()
+    check_private_descriptions(page.snapshot())
+
+
+def check_private_descriptions(rows):
     private_texts = (NOTES_VALUE, DRAFT_VALUE, SELECTED_LABEL, SELECTED_VALUE)
     for row in rows:
         for field in ("label", "context"):

@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 
+import daemon_controls
 from chromium_actions import private_chromium
 
 BASELINE_BYTES = 24_394
@@ -136,22 +137,9 @@ def check_controls(page):
 
 
 def check_descriptions(page):
-    page.open(
-        "descriptions.html",
-        """<!doctype html><ul><li>Item A
-        <div contenteditable=true aria-label="Notes">synthetic-edit</div>
-        <select aria-label="Option"><option>synthetic-choice</option></select>
-        <button>Save</button></li></ul>
-        <label id="code">Code <textarea>synthetic-body</textarea></label>
-        <input aria-labelledby="code">""",
-    )
-    rows = page.rows()
-    control(rows, "textbox", "Notes", "Item A")
-    control(rows, "textbox", "Code")
-    control(rows, "button", "Save", "Item A")
-    assert control(rows, "combobox", "Option")["selected"] == "synthetic-choice"
-    for row in rows:
-        assert "synthetic-" not in row["label"] + row.get("context", ""), row
+    name = "private-fields.html"
+    page.open(name, daemon_controls.PAGES[name])
+    daemon_controls.check_private_descriptions(page.rows())
 
 
 def table_page(items):
