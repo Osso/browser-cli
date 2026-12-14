@@ -1,4 +1,6 @@
-use anyhow::Result;
+use std::io::{self, Write};
+
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 use tokio::time::{Duration, Instant, timeout};
 
@@ -14,7 +16,61 @@ pub async fn cmd_runtime(
         crate::RuntimeCommand::Exceptions { reload, wait_ms } => ("exceptions", *reload, *wait_ms),
     };
     let events = collect_runtime_events(config, kind, reload, wait_ms).await?;
-    print_runtime_events(kind, &events, json)?;
+    print_runtime_events(kind, &events, json, io::stdout().lock())
+}
+
+pub(crate) fn print_daemon_events(kind: &str, result: &Value, json: bool) -> Result<()> {
+    write_daemon_events(kind, result, json, io::stdout().lock())
+}
+
+fn write_daemon_events(kind: &str, result: &Value, json: bool, output: impl Write) -> Result<()> {
+    let events = decode_daemon_events(kind, result)?;
+    print_runtime_events(kind, &events, json, output)
+}
+
+fn decode_daemon_events(kind: &str, result: &Value) -> Result<Vec<Value>> {
+    let text_field = match kind {
+        "console" => "text",
+        "exceptions" => "message",
+        _ => bail!("Unknown daemon runtime event kind: {kind}"),
+    };
+    let encoded = result
+        .as_str()
+        .with_context(|| format!("Daemon runtime {kind} result must be a JSON-encoded string"))?;
+    let events: Vec<Value> = serde_json::from_str(encoded)
+        .with_context(|| format!("Daemon runtime {kind} result must encode a JSON array"))?;
+    for (index, event) in events.iter().enumerate() {
+        validate_daemon_event(kind, text_field, event)
+            .with_context(|| format!("Invalid daemon runtime {kind} event at index {index}"))?;
+    }
+    Ok(events)
+}
+
+fn validate_daemon_event(kind: &str, text_field: &str, event: &Value) -> Result<()> {
+    ensure!(event.is_object(), "Expected an object");
+    ensure!(
+        event.get(text_field).is_some_and(Value::is_string),
+        "{text_field} must be a string"
+    );
+    if kind == "console" {
+        let label = event.get("type").and_then(Value::as_str);
+        ensure!(
+            label.is_some_and(|label| !label.is_empty()),
+            "type must be a nonempty string"
+        );
+    }
+    ensure!(
+        event.get("url").is_none_or(Value::is_string),
+        "url must be a string"
+    );
+    for field in ["lineNumber", "columnNumber"] {
+        ensure!(
+            event
+                .get(field)
+                .is_none_or(|value| value.is_i64() || value.is_u64()),
+            "{field} must be an integer"
+        );
+    }
     Ok(())
 }
 
@@ -122,27 +178,128 @@ fn add_stack_location(event: &mut Value, params: &Value) {
         .unwrap_or(Value::Number(0.into()));
 }
 
-fn print_runtime_events(kind: &str, events: &[Value], json: bool) -> Result<()> {
+fn print_runtime_events(
+    kind: &str,
+    events: &[Value],
+    json: bool,
+    mut output: impl Write,
+) -> Result<()> {
     if json {
-        println!("{}", serde_json::to_string_pretty(events)?);
+        writeln!(output, "{}", serde_json::to_string_pretty(events)?)?;
         return Ok(());
     }
     for event in events {
-        let text = event
-            .get("message")
-            .or_else(|| event.get("text"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let label = event.get("type").and_then(Value::as_str).unwrap_or(kind);
-        println!("[{label}] {text}");
+        let (label, text) = if kind == "console" {
+            let label = event.get("type").and_then(Value::as_str).unwrap_or(kind);
+            (label, event.get("text"))
+        } else {
+            (kind, event.get("message"))
+        };
+        let text = text.and_then(Value::as_str).unwrap_or("");
+        writeln!(output, "[{label}] {text}")?;
     }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::format_runtime_event;
-    use serde_json::json;
+    use super::{format_runtime_event, print_runtime_events, write_daemon_events};
+    use serde_json::{Value, json};
+
+    #[test]
+    fn daemon_console_outputs_ordered_events_in_text_and_json() {
+        let events = json!([
+            {"type":"error", "text":"page error: \"failed\"", "url":"app.js", "lineNumber":10},
+            {"type":"log", "text":""}
+        ]);
+
+        assert_daemon_output(
+            "console",
+            &events,
+            "[error] page error: \"failed\"\n[log] \n",
+        );
+    }
+
+    #[test]
+    fn daemon_exceptions_output_messages_with_optional_locations() {
+        let events = json!([
+            {"message":"ReferenceError: missing", "url":"app.js", "lineNumber":4, "columnNumber":2},
+            {"message":"Unhandled exception"}
+        ]);
+
+        assert_daemon_output(
+            "exceptions",
+            &events,
+            "[exceptions] ReferenceError: missing\n[exceptions] Unhandled exception\n",
+        );
+    }
+
+    fn assert_daemon_output(kind: &str, events: &Value, expected_text: &str) {
+        let result = json!(events.to_string());
+        let mut text = Vec::new();
+        write_daemon_events(kind, &result, false, &mut text).unwrap();
+        assert_eq!(text.as_slice(), expected_text.as_bytes());
+
+        let mut json = Vec::new();
+        write_daemon_events(kind, &result, true, &mut json).unwrap();
+        let printed: Value = serde_json::from_slice(&json).unwrap();
+        assert_eq!(&printed, events);
+    }
+
+    #[test]
+    fn daemon_empty_results_print_an_empty_array_or_no_text() {
+        for kind in ["console", "exceptions"] {
+            assert_daemon_output(kind, &json!([]), "");
+        }
+    }
+
+    #[test]
+    fn daemon_rejects_malformed_results_before_writing_output() {
+        let cases = [
+            ("console", json!([]), "JSON-encoded string"),
+            ("console", json!("[{"), "JSON array"),
+            (
+                "console",
+                json!(r#"{"type":"log","text":"ok"}"#),
+                "JSON array",
+            ),
+            ("console", json!("[null]"), "Expected an object"),
+            ("console", json!(r#"[{"text":"ok"}]"#), "type"),
+            ("console", json!(r#"[{"type":"","text":"ok"}]"#), "type"),
+            ("console", json!(r#"[{"type":1,"text":"ok"}]"#), "type"),
+            ("console", json!(r#"[{"type":"log"}]"#), "text"),
+            ("console", json!(r#"[{"type":"log","text":false}]"#), "text"),
+            (
+                "exceptions",
+                json!(r#"[{"text":"not a message"}]"#),
+                "message",
+            ),
+            ("exceptions", json!(r#"[{"message":7}]"#), "message"),
+            (
+                "exceptions",
+                json!(r#"[{"message":"one"},{"message":"two","url":null}]"#),
+                "url",
+            ),
+            (
+                "exceptions",
+                json!(r#"[{"message":"ok","lineNumber":1.5}]"#),
+                "lineNumber",
+            ),
+            (
+                "exceptions",
+                json!(r#"[{"message":"ok","columnNumber":"2"}]"#),
+                "columnNumber",
+            ),
+        ];
+        for (kind, result, expected_error) in cases {
+            for json in [false, true] {
+                let mut output = Vec::new();
+                let error = write_daemon_events(kind, &result, json, &mut output).unwrap_err();
+                assert!(format!("{error:#}").contains(expected_error), "{error:#}");
+                assert!(output.is_empty(), "wrote output for {result}");
+            }
+        }
+    }
 
     #[test]
     fn formats_console_api_events() {
@@ -177,6 +334,9 @@ mod tests {
                 "columnNumber": 4
             })
         );
+        let mut text = Vec::new();
+        print_runtime_events("console", &[event], false, &mut text).unwrap();
+        assert_eq!(text.as_slice(), b"[error] failed 42\n");
     }
 
     #[test]
@@ -209,6 +369,9 @@ mod tests {
                 "columnNumber": 8
             })
         );
+        let mut text = Vec::new();
+        print_runtime_events("exceptions", &[event], false, &mut text).unwrap();
+        assert_eq!(text.as_slice(), b"[exceptions] Error: boom\n");
     }
 
     #[test]
