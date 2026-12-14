@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -123,6 +124,8 @@ def main():
         help="Run only the synthetic storage and image isolation probe",
     )
     args = parser.parse_args()
+    # WebKit's sandbox maps /var/tmp itself. Keep the private bus and XDG roots outside it.
+    os.environ["TMPDIR"] = "/tmp"
     sys.path.insert(0, str(args.scripts.resolve(strict=True)))
     if args.dimensions:
         dimensions(args)

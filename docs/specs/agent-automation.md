@@ -71,7 +71,13 @@ Real-page tests run with `python3 -B tests/chromium_waits.py target/debug/browse
 - `tests/chromium_interactions.py` checks actual selection, checkbox values, event counts, hovered control and two-axis scrolling. `tests/daemon_actions.rs` checks daemon requests and errors.
 - `tests/chromium_controls.py` runs the six-control, nested frame, open shadow tree, repeated label, stale reference, scope, diff and 100-row cases in Chromium.
 - `browser-cli/tests/cli.rs` checks fake socket responses, session binding, command rejection and backend isolation. `src/commands.rs` tests selector wait completion over simulated CDP.
-- `browser/scripts/shared_tab_check.py` checks the installed CLI on a private browser seat. Extend this boundary for real DOM effects, event capture and tab isolation. Socket fixtures alone cannot prove them.
+- [Private test seats](../../README.md#private-test-seats) run `tests/daemon_page.py`, `tests/daemon_controls.py` and `tests/daemon_native.py` against the installed CLI and a disposable browser. Socket fixtures alone cannot prove real page effects, event capture or tab isolation.
+
+### Release checks
+
+VERIFIED on 2026-12-14: the installed CLI from `b935c58` and private Chromium on both hosts discovered 6/6 labeled controls and 2/2 nested buttons. The original B reference still selected B after insertion. The 100-row check retained 100 distinct identities in 3,865 bytes on both runs. It used two commands before the effect check. Byte counts vary with reference length. `tests/chromium_find.py` ranked the synthetic Delivery destination first on both hosts and did not activate a control.
+
+VERIFIED on agent-server with the installed Agent executable (SHA-256 prefix `9dd5af43`): `--diagnostics-only` distinguished an HTTP 503 from a dropped connection, stripped private URL components and checked tab and document isolation. Unavailable console, exception and file-picker operations failed explicitly. This does not prove event capture or desktop file selection.
 
 ### Baseline and acceptance fixtures
 
