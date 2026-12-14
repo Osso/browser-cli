@@ -150,6 +150,32 @@ def pixel(rows, x, y):
     return rows[y][3 * x : 3 * x + 3]
 
 
+def check_viewport(page):
+    from daemon_page import require
+
+    page.open("viewport.html")
+    viewport = page.call("get", "text", "#viewport")
+    with TemporaryDirectory(prefix="browser-viewport-") as tmp:
+        directory = Path(tmp)
+        size, plain = capture_png(page, directory, "plain")
+        require(f"{size[0]}x{size[1]}" == viewport, (size, viewport))
+        require(pixel(plain, 8, 8) == WHITE, "Wrong viewport origin")
+        require(
+            pixel(plain, CAPTURE_X + 8, CAPTURE_Y + 8) == GREEN,
+            "Wrong viewport content",
+        )
+        for quality, flags in ((15, ()), (90, ("--quality", "90"))):
+            path = directory / f"quality-{quality}.jpg"
+            page.call("screenshot", *flags, str(path))
+            details = subprocess.check_output(
+                ["/usr/bin/magick", "identify", "-format", "%m %wx%h %Q", str(path)],
+                text=True,
+                timeout=10,
+            )
+            require(details == f"JPEG {viewport} {quality}", details)
+    print(f"  {viewport} viewport, PNG pixels, JPEG quality 15 and 90")
+
+
 def check_screenshots(page):
     from daemon_page import control, require
 
@@ -175,13 +201,6 @@ def check_screenshots(page):
         require(
             plain_size == annotated_size == viewport,
             (plain_size, annotated_size, viewport),
-        )
-        require(
-            pixel(plain, 8, 8) == WHITE, "Viewport origin is not the fixture background"
-        )
-        require(
-            pixel(plain, CAPTURE_X + 8, CAPTURE_Y + 8) == GREEN,
-            "Wrong viewport content",
         )
         # The capture button is the only control in this part of the viewport.
         right = 3 * (CAPTURE_X + CAPTURE_WIDTH + 32)

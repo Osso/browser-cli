@@ -252,6 +252,7 @@ def serve_pages(tls):
         **daemon_controls.PAGES,
         "native.html": NATIVE_PAGE,
         "captures.html": NATIVE_PAGE,
+        "viewport.html": NATIVE_PAGE,
         "network-clean.html": '<!doctype html><title>Clean</title><p id="network-clean">Clean</p>',
         "failures.html": f"""<!doctype html><title>Failure fixture</title>
         <input type=file id=upload><script>
@@ -637,7 +638,7 @@ def record_case(failures, name, action, *args):
         KeyError,
         ValueError,
         OSError,
-        subprocess.TimeoutExpired,
+        subprocess.SubprocessError,
     ) as error:
         failures.append(name)
         print(f"FAIL {name}: {error}", flush=True)
@@ -690,7 +691,7 @@ def check_diagnostics(page, other, backend, tls):
 
 
 def exercise(binary, backend, env, socket, failures, args):
-    from daemon_native import check_native, check_screenshots
+    from daemon_native import check_native, check_screenshots, check_viewport
 
     with (
         untrusted_origin() as tls,
@@ -707,6 +708,7 @@ def exercise(binary, backend, env, socket, failures, args):
                 backend,
                 tls,
             )
+            record_case(failures, "viewport and encoding", check_viewport, primary)
             if args.diagnostics_only:
                 commands = json.loads(primary.call("--json", "capabilities"))[
                     "commands"

@@ -79,7 +79,7 @@ VERIFIED on 2026-12-14: the installed CLI from `b935c58` and private Chromium on
 
 VERIFIED on aso and agent-server with the installed Browser and Agent executables (SHA-256 prefixes `b299d91d` and `9dd5af43`): `--diagnostics-only` distinguished an HTTP 503, a dropped connection and a TLS failure, stripped private URL components and checked tab and document isolation. Unavailable console and exception queries failed explicitly. The headless Agent rejected attachment. This does not prove event capture or desktop file selection. On both builds the delayed page's unique element appeared before its cached title. The fixture checks the new page marker, URL and subsequent title separately.
 
-VERIFIED on 2026-12-14: the full private suite at `15069b0` failed 12 checks on each of those two daemon builds. Both reported success for a disabled click, sent the covered click to the overlay, wrote to a read-only field and changed the first duplicate input. Their compact snapshot found only Save and Help (2/6). Missing references prevented the semantic search and native action checks from reaching their targets. A failure in setup does not establish how the untested operation behaves.
+VERIFIED on 2026-12-14: the full private suite at `15069b0` failed 12 checks on each of those two daemon builds. Both reported success for a disabled click, sent the covered click to the overlay, wrote to a read-only field and changed the first duplicate input. Their compact snapshot found only Save and Help (2/6). Separate CSS checks on both hosts produced `Save: Sample` in three commands including the effect check. After prepending a row, B's old positional selector clicked A on both hosts. Both returned 24,394 bytes for 100 buttons (17,992 selector bytes) with no references or row context. Missing references prevented the semantic search and native action checks from reaching their targets. A failure in setup does not establish how the untested operation behaves.
 
 ### Baseline and acceptance fixtures
 
@@ -101,7 +101,7 @@ WPE WebKit. The running desktop executable differed, but contained the same
 ## Known gaps (current cycle)
 
 - [ ] Prove the agreed shared-tab error-console contract on both browser builds with the installed CLI. Start this dependency in parallel with P0; it need not wait for P3.
-- [ ] Turn the private-seat survey cases into regression tests alongside each change. Record wrong-target actions, false successes, controls found, output bytes and commands per workflow.
+- [x] Turn the private-seat survey cases into regression tests alongside each change. Record wrong-target actions, false successes, controls found, output bytes and commands per workflow.
 
 ## Out of scope
 
