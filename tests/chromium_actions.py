@@ -101,7 +101,8 @@ def exercise(command, env, root):
         "",
     ]
     evaluate(
-        "document.querySelector('#name').onfocus=function(){this.replaceWith(this.cloneNode())};true"
+        # Inactive documents set activeElement without firing focus events.
+        "document.querySelector('#name').focus=function(){this.replaceWith(this.cloneNode())};true"
     )
     call("fill", "#name", "wrong", error="Target changed")
     assert evaluate("[document.querySelector('#name').value, events]") == ["", []]
