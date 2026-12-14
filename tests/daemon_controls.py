@@ -11,6 +11,11 @@ TABLE_ROWS = "".join(
     f"<tr><td>{item}</td><td><button>Edit</button></td></tr>" for item in ITEMS
 )
 SNAPSHOT = ("snapshot", "-ic")
+PRIVATE_ROW = "Fixture item 204"
+NOTES_VALUE = "synthetic-private-notes"
+DRAFT_VALUE = "synthetic-private-draft"
+SELECTED_LABEL = "synthetic-private-choice"
+SELECTED_VALUE = "synthetic-private-option-value"
 
 PAGES = {
     "dense.html": f"""<!doctype html><title>Dense edit table</title>
@@ -40,6 +45,17 @@ document.addEventListener('click', event => {
     if (button.id === 'save') button.textContent = 'Saved';
 });
 </script>""",
+    "private-fields.html": f"""<!doctype html><title>Private field descriptions</title>
+<div id="edit-label">Edit<textarea aria-label="Draft">{DRAFT_VALUE}</textarea></div>
+<ul><li>
+  <span>{PRIVATE_ROW}</span>
+  <div contenteditable="true" aria-label="Notes">{NOTES_VALUE}</div>
+  <select aria-label="Delivery method">
+    <option>Default delivery</option>
+    <option value="{SELECTED_VALUE}" selected>{SELECTED_LABEL}</option>
+  </select>
+  <button aria-labelledby="edit-label">Edit</button>
+</li></ul>""",
     "shipping.html": """<!doctype html><title>Synthetic checkout</title>
 <label>Invoice number<input></label>
 <label>Delivery destination<input></label>
@@ -122,6 +138,23 @@ def check_scope(page):
         (row["ref"], row["role"], row["label"]) == (buttons[save], "button", "Saved"),
         row,
     )
+    check_private_descriptions(page)
+
+
+def check_private_descriptions(page):
+    page.open("private-fields.html")
+    rows = page.snapshot()
+    private_texts = (NOTES_VALUE, DRAFT_VALUE, SELECTED_LABEL, SELECTED_VALUE)
+    for row in rows:
+        for field in ("label", "context"):
+            text = row.get(field, "")
+            require(not any(value in text for value in private_texts), (field, row))
+
+    controls = {(row["role"], row["label"]): row for row in rows}
+    edit = controls[("button", "Edit")]
+    require(PRIVATE_ROW in edit.get("context", ""), edit)
+    select = controls[("combobox", "Delivery method")]
+    require(select.get("selected") == SELECTED_LABEL, select)
 
 
 def check_find(page, config_home):
