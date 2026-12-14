@@ -1,5 +1,6 @@
 """Run with python3 -B tests/chromium_failures.py target/debug/browser-cli."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -80,7 +81,6 @@ def check_live_failures(page, base):
     (other_id,) = [tab["id"] for tab in tabs if not tab["selected"]]
     other = Page([*page.command[:-1], other_id], page.env, page.root)
     open_http(other, base + "/other")
-    start_requests(other, "/other-only")
 
     document = page.eval("[location.href, performance.timeOrigin]")
     start_requests(
@@ -88,7 +88,22 @@ def check_live_failures(page, base):
         "/unavailable?private-query=value#private-fragment",
         "/disconnect?private-query=value#private-fragment",
     )
-    result = page.run("--json", "failed-requests", "--wait-ms", "2500")
+    # Hidden tabs can suspend timers. Issue the other tab's requests explicitly
+    # while capture is running, and verify responses, not resource timing hints.
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        capture = executor.submit(
+            page.run, "--json", "failed-requests", "--wait-ms", "2500"
+        )
+        for _ in range(4):
+            assert (
+                other.eval(
+                    "(()=>{const r=new XMLHttpRequest();r.open('GET','/other-only',false);r.send();return r.status})()"
+                )
+                == 503
+            )
+            if capture.done():
+                break
+        result = capture.result()
     assert result.returncode == 0 and not result.stderr, result
     rows = json.loads(result.stdout)
     assert isinstance(rows, list) and rows, rows
@@ -100,9 +115,6 @@ def check_live_failures(page, base):
         (base + "/disconnect", "GET", None, "network"),
     }, rows
     assert page.eval("[location.href, performance.timeOrigin]") == document
-    assert other.eval(
-        "performance.getEntriesByType('resource').some(entry => entry.name.endsWith('/other-only'))"
-    )
     print(
         "PASS: live HTTP 503 and connection failure, sanitized and isolated to the selected document"
     )
