@@ -249,6 +249,10 @@ browser-cli --browser chromium screenshot --full path.jpg # Full page
 
 Use `snapshot -ic --scope '#form'` for a subtree. `snapshot -ic --diff` reports added (`+`), changed (`~`) and removed (`-`) controls since the last snapshot in that document and scope. Open shadow trees and same-origin frames are included; closed roots and cross-origin frames are not.
 
+### Semantic search
+
+`browser-cli --session research find "Shipping address"` ranks controls without clicking. It requires a reference-capable snapshot and a CLIProxyAPI client key in `$XDG_CONFIG_HOME/browser-cli/proxy.key` (default `~/.config/browser-cli/proxy.key`). The [search client](docs/specs/semantic-find.md) sends the query and control descriptions, including row context, to `proxy/explore`. An external model may receive this text. Use only on pages whose descriptions may be shared. The CLI validates the returned positions and prints matching local rows. `--json` returns an array.
+
 ### Wait
 
 ```bash

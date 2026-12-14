@@ -146,6 +146,15 @@ pub async fn run(
             take_screenshot(backend, selection, &path, full).await
         }
         Command::Wait(args) => wait_command(backend, selection, args).await,
+        Command::Find { query } => {
+            let (tab, instance) = resolve_tab(backend, selection).await?;
+            let result = send(backend, tab, "snapshot", "", instance.as_deref()).await?;
+            let text = result
+                .as_str()
+                .context("Invalid browser snapshot response")?;
+            let rows = serde_json::from_str(text).context("Malformed browser snapshot")?;
+            crate::controls::find(&query, rows, json).await
+        }
         Command::Runtime { action } => read_runtime(backend, selection, action, json).await,
         command => run_page_command(backend, command, selection, json).await,
     }
@@ -583,17 +592,9 @@ fn command_request(backend: SharedBackend, command: Command) -> Result<(&'static
         Command::Press { key } => ("press", key),
         Command::Get { what } => get_request(backend, what)?,
         Command::Eval { script } if backend == SharedBackend::Browser => ("eval", script),
-        Command::Snapshot {
-            interactive: true,
-            compact: true,
-            scope: None,
-            diff: false,
-            react: false,
-            depth: None,
-            filter: None,
-            full: false,
-            mini: false,
-        } => ("snapshot", String::new()),
+        Command::Snapshot(args) if args.actionable() && args.scope.is_none() && !args.diff => {
+            ("snapshot", String::new())
+        }
         _ => bail!(
             "Command is not supported by --browser {}",
             backend.flag_name()
@@ -806,7 +807,7 @@ mod tests {
     fn snapshot_argument_is_empty_and_open_url_matches_chromium_normalization() {
         let request = command_request(
             SharedBackend::Browser,
-            Command::Snapshot {
+            Command::Snapshot(crate::SnapshotArgs {
                 interactive: true,
                 compact: true,
                 scope: None,
@@ -816,7 +817,7 @@ mod tests {
                 filter: None,
                 full: false,
                 mini: false,
-            },
+            }),
         )
         .unwrap();
         assert_eq!(request, ("snapshot", String::new()));

@@ -308,9 +308,9 @@ fn validate_command(command: &Command) -> Result<()> {
         | Command::Press { .. }
         | Command::Get { .. } => Ok(()),
         Command::Wait(args) if args.target.is_some() => Ok(()),
-        Command::Snapshot { .. } if is_supported_interactive_snapshot(command) => Ok(()),
+        Command::Snapshot(_) if is_supported_interactive_snapshot(command) => Ok(()),
         Command::Wait(_) => bail!("WPE supports only selector or millisecond waits"),
-        Command::Snapshot { .. } => bail!(
+        Command::Snapshot(_) => bail!(
             "WPE snapshot supports only 'snapshot --interactive'; output is an interactive DOM label list, not an accessibility tree"
         ),
         _ => bail!("This command is not supported for --browser wpe; no CDP fallback is available"),
@@ -320,7 +320,7 @@ fn validate_command(command: &Command) -> Result<()> {
 fn is_supported_interactive_snapshot(command: &Command) -> bool {
     matches!(
         command,
-        Command::Snapshot {
+        Command::Snapshot(crate::SnapshotArgs {
             interactive: true,
             scope: None,
             diff: false,
@@ -330,7 +330,7 @@ fn is_supported_interactive_snapshot(command: &Command) -> bool {
             full: false,
             mini: false,
             ..
-        }
+        })
     )
 }
 
@@ -375,7 +375,7 @@ async fn dispatch(
         Command::Press { key } => press_key(driver, &key).await,
         Command::Get { what } => get(driver, what, json_output).await,
         Command::Wait(args) => wait(driver, args).await,
-        Command::Snapshot { compact, .. } => snapshot(driver, compact).await,
+        Command::Snapshot(args) => snapshot(driver, args.compact).await,
         _ => bail!("This command is not supported for --browser wpe; no CDP fallback is available"),
     }
 }

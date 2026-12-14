@@ -1,6 +1,6 @@
 # Semantic find
 
-Semantic find ranks already minimized candidate rows for [P1 agent automation](agent-automation.md#p1--find-and-reuse-the-right-control). The ranker is in `src/find.rs`. The caller owns browser access, data minimization and mapping positions back to page references.
+Semantic find ranks already minimized candidate rows for [P1 agent automation](agent-automation.md#p1--find-and-reuse-the-right-control). The ranker is in `src/find.rs`. `src/controls.rs` maps validated positions back to the original rows. The selected browser provides the same controls as `snapshot -ic`. `find` sends the query, roles, labels and short row or frame context to the configured proxy. Descriptions can contain private text. It does not send the DOM, field values, URLs, selectors, reference IDs or screenshots as additional fields.
 
 ## What it must do
 
@@ -34,5 +34,4 @@ Semantic find ranks already minimized candidate rows for [P1 agent automation](a
 
 ## Out of scope
 
-- Candidate extraction, browser support, reference formatting and CLI wiring belong to the caller.
 - Live browser and live proxy tests are outside this synthetic ranking change.

@@ -4,6 +4,7 @@ mod commands;
 mod controls;
 #[cfg(test)]
 mod fake_cdp;
+mod find;
 mod runtime;
 mod shared;
 mod snapshot;
@@ -150,41 +151,61 @@ enum Command {
     },
     /// Wait for one condition or delay (WPE: selector or milliseconds only)
     Wait(wait::WaitArgs),
-    /// Get page accessibility/React tree snapshot
-    Snapshot {
-        /// Only include interactive elements
-        #[arg(short, long)]
-        interactive: bool,
-        /// Remove structural elements without meaningful content
-        #[arg(short, long)]
-        compact: bool,
-        /// Limit -ic to one CSS selector or reference (Chromium)
-        #[arg(long, requires_all = ["interactive", "compact"], conflicts_with_all = ["react","depth","filter","full","mini"])]
-        scope: Option<String>,
-        /// Print changes since the last -ic snapshot in this document and scope
-        #[arg(long, requires_all = ["interactive", "compact"], conflicts_with_all = ["react","depth","filter","full","mini"])]
-        diff: bool,
-        /// Use React fiber tree instead of ARIA tree
-        #[arg(short, long)]
-        react: bool,
-        /// Maximum tree depth
-        #[arg(short, long)]
-        depth: Option<usize>,
-        /// Filter by component/element name (substring or glob with *)
-        #[arg(short, long)]
-        filter: Option<String>,
-        /// Dump full DOM tree (all elements, not just accessible/React)
-        #[arg(long)]
-        full: bool,
-        /// Minimized DOM tree (collapses wrapper chains)
-        #[arg(long)]
-        mini: bool,
+    /// Rank matching controls by meaning through proxy/explore without clicking
+    Find {
+        #[arg(value_parser=clap::builder::NonEmptyStringValueParser::new())]
+        query: String,
     },
+    /// Get a page tree, or actionable controls with -ic
+    Snapshot(SnapshotArgs),
     /// Inspect Runtime console and exception events
     Runtime {
         #[command(subcommand)]
         action: RuntimeCommand,
     },
+}
+
+#[derive(Args)]
+struct SnapshotArgs {
+    /// Only include interactive elements
+    #[arg(short, long)]
+    interactive: bool,
+    /// Remove structural elements without meaningful content
+    #[arg(short, long)]
+    compact: bool,
+    /// Limit -ic to one CSS selector or reference (Chromium)
+    #[arg(long, requires_all = ["interactive", "compact"], conflicts_with_all = ["react","depth","filter","full","mini"])]
+    scope: Option<String>,
+    /// Print changes since the last -ic snapshot in this document and scope
+    #[arg(long, requires_all = ["interactive", "compact"], conflicts_with_all = ["react","depth","filter","full","mini"])]
+    diff: bool,
+    /// Use React fiber tree instead of ARIA tree
+    #[arg(short, long)]
+    react: bool,
+    /// Maximum tree depth
+    #[arg(short, long)]
+    depth: Option<usize>,
+    /// Filter by component/element name (substring or glob with *)
+    #[arg(short, long)]
+    filter: Option<String>,
+    /// Dump full DOM tree (all elements, not just accessible/React)
+    #[arg(long)]
+    full: bool,
+    /// Minimized DOM tree (collapses wrapper chains)
+    #[arg(long)]
+    mini: bool,
+}
+
+impl SnapshotArgs {
+    fn actionable(&self) -> bool {
+        self.interactive
+            && self.compact
+            && !self.react
+            && self.depth.is_none()
+            && self.filter.is_none()
+            && !self.full
+            && !self.mini
+    }
 }
 
 #[derive(Subcommand)]
@@ -417,41 +438,16 @@ async fn run_chromium_page_command(
 ) -> Result<()> {
     match command {
         Command::Tabs { action } => commands::cmd_tabs(browser, &action, json).await,
-        Command::Snapshot {
-            interactive: true,
-            compact: true,
-            scope,
-            diff,
-            react: false,
-            depth: None,
-            filter: None,
-            full: false,
-            mini: false,
-        } => {
+        Command::Snapshot(args) if args.actionable() => {
             let mut cdp = cdp::connect_selected(browser).await?;
-            let rows = controls::snapshot(&mut cdp, scope.as_deref(), diff).await?;
+            let rows = controls::snapshot(&mut cdp, args.scope.as_deref(), args.diff).await?;
             controls::print(&rows, json)
         }
-        Command::Snapshot {
-            interactive,
-            compact,
-            react,
-            depth,
-            filter,
-            full,
-            mini,
-            ..
-        } => {
-            let options = snapshot::SnapshotOptions {
-                interactive,
-                compact,
-                react,
-                max_depth: depth,
-                filter,
-                full,
-                mini,
-            };
-            commands::cmd_snapshot(browser, options).await
+        Command::Snapshot(args) => commands::cmd_snapshot(browser, args.into()).await,
+        Command::Find { query } => {
+            let mut cdp = cdp::connect_selected(browser).await?;
+            let rows = controls::snapshot(&mut cdp, None, false).await?;
+            controls::find(&query, rows, json).await
         }
         Command::Runtime { action } => runtime::cmd_runtime(browser, &action, json).await,
         command => run_basic_page_command(command, browser, json).await,
@@ -484,7 +480,10 @@ async fn run_basic_page_command(
         Command::BrokerUnlock { .. } | Command::BrokerFill { .. } => {
             bail!("Broker commands must use the Chromium command dispatcher")
         }
-        Command::Tabs { .. } | Command::Snapshot { .. } | Command::Runtime { .. } => {
+        Command::Tabs { .. }
+        | Command::Snapshot(_)
+        | Command::Find { .. }
+        | Command::Runtime { .. } => {
             bail!("This command must use the Chromium page dispatcher")
         }
     }

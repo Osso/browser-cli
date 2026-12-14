@@ -14,6 +14,20 @@ pub struct SnapshotOptions {
     pub mini: bool,
 }
 
+impl From<crate::SnapshotArgs> for SnapshotOptions {
+    fn from(args: crate::SnapshotArgs) -> Self {
+        Self {
+            interactive: args.interactive,
+            compact: args.compact,
+            react: args.react,
+            max_depth: args.depth,
+            filter: args.filter,
+            full: args.full,
+            mini: args.mini,
+        }
+    }
+}
+
 /// A node in the accessibility or React fiber tree
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
