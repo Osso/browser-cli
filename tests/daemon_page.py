@@ -1,0 +1,662 @@
+"""Run from a private headless Browser Seat, with its environment intact.
+
+    python3 -B tests/daemon_page.py --browser agent \
+        --binary "$HOME/.cargo/bin/browser-cli" \
+        --xdg-runtime-dir "$XDG_RUNTIME_DIR" --xdg-state-home "$XDG_STATE_HOME"
+
+Use --browser browser for the full browser daemon. The caller starts and stops
+its private seat; this fixture starts only an ephemeral loopback HTTP server.
+The desktop guard checks the account's standard runtime and state paths without
+connecting to the desktop daemon.
+"""
+
+import argparse
+import json
+import os
+import pwd
+import stat
+import subprocess
+from collections import Counter
+from contextlib import contextmanager
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event, Thread
+from uuid import uuid4
+
+SOCKETS = {
+    "browser": "browser/shared-tab.sock",
+    "agent": "browser-agent/shared-tab.sock",
+}
+STORES = ("browser-cli/shared-sessions", "browser-cli/agent-sessions")
+CONTROLS = {
+    "Name": "textbox",
+    "Notes": "textbox",
+    "Country": "combobox",
+    "Subscribe": "checkbox",
+    "Save": "button",
+    "Help": "link",
+}
+CONTROLS_PAGE = """<!doctype html><title>Controls</title>
+<label for="name">Name</label><input id="name">
+<label for="notes">Notes</label><textarea id="notes" readonly>Draft</textarea>
+<label for="country">Country</label>
+<select id="country" disabled><option selected>Italy</option><option>France</option></select>
+<label><input type="checkbox" checked> Subscribe</label>
+<button onclick="save()">Save</button><a href="#help">Help</a>
+<output id="save-result">Save: none</output>
+<script>
+const saves = [];
+function save() {
+    saves.push(document.querySelector('#name').value);
+    document.querySelector('#save-result').textContent = 'Save: ' + saves.join(',');
+}
+</script>"""
+EDITS_PAGE = """<!doctype html><title>Edit items</title>
+<button id="prepend">Prepend item</button><button id="replace">Replace B button</button>
+<output id="order">Rows: A,B</output><output id="edits">Edits: none</output>
+<output id="replacement">Original B</output>
+<table><tbody id="items">
+<tr><td>Item A</td><td><button>Edit</button></td></tr>
+<tr><td>Item B</td><td><button>Edit</button></td></tr>
+</tbody></table>
+<script>
+const items = document.querySelector('#items');
+const edits = [];
+items.onclick = event => {
+    if (event.target.matches('button')) {
+        edits.push(event.target.closest('tr').cells[0].textContent.slice(5));
+        document.querySelector('#edits').textContent = 'Edits: ' + edits.join(',');
+    }
+};
+document.querySelector('#prepend').onclick = () => {
+    items.insertAdjacentHTML('afterbegin', '<tr><td>Item New</td><td><button>Edit</button></td></tr>');
+    document.querySelector('#order').textContent = 'Rows: ' +
+        Array.from(items.rows, row => row.cells[0].textContent.slice(5)).join(',');
+};
+document.querySelector('#replace').onclick = () => {
+    const row = Array.from(items.rows).find(row => row.cells[0].textContent === 'Item B');
+    const edit = row.querySelector('button');
+    edit.replaceWith(edit.cloneNode(true));
+    document.querySelector('#replacement').textContent = 'Replaced B';
+};
+</script>"""
+BLOCKED_PAGE = """<!doctype html><title>Blocked actions</title>
+<style>
+.stack { position: relative; width: 12em; height: 3em; }
+.stack > * { position: absolute; inset: 0; }
+#overlay { z-index: 1; background: white; }
+</style>
+<button id="disabled" disabled onclick="record('disabled')">Disabled</button>
+<div class="stack">
+  <button id="covered" onclick="record('covered')">Covered</button>
+  <div id="overlay" onclick="record('overlay')">Overlay</div>
+</div>
+<input id="readonly" readonly value="fixed">
+<input class="duplicate" value="first"><input class="duplicate" value="second">
+<button id="inspect" onclick="inspect()">Read values</button>
+<output id="outcome">Unread</output>
+<script>
+const clicks = [];
+function record(name) { clicks.push(name); }
+function inspect() {
+    const fields = document.querySelectorAll('#readonly, .duplicate');
+    document.querySelector('#outcome').textContent = 'Values: ' +
+        Array.from(fields, field => field.value).join(',') +
+        '; Clicks: ' + (clicks.join(',') || 'none');
+    for (const field of fields) field.value = field.defaultValue;
+    clicks.length = 0;
+}
+</script>"""
+WAITS_PAGE = """<!doctype html><title>Wait screen</title>
+<p>Wait screen arrived</p>
+<button id="subject" hidden disabled>Waiting target</button>
+<button id="show">Show target</button><button id="enable">Enable target</button>
+<output id="ready-state">Disabled</output><img src="/pending.svg" alt="">
+<script>
+const subject = document.querySelector('#subject');
+document.querySelector('#show').onclick = () => { subject.hidden = false; };
+document.querySelector('#enable').onclick = () => {
+    setTimeout(() => {
+        subject.disabled = false;
+        document.querySelector('#ready-state').textContent = 'Enabled';
+    }, 300);
+};
+</script>"""
+
+
+def require(condition, detail):
+    if not condition:
+        raise AssertionError(detail)
+
+
+def absolute(path):
+    if not path.is_absolute():
+        raise ValueError(f"Expected an absolute path: {path}")
+    return path.resolve()
+
+
+def desktop_roots():
+    account_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    return (
+        Path(f"/run/user/{os.getuid()}").resolve(),
+        (account_home / ".local/state").resolve(),
+    )
+
+
+def reject_desktop(paths, desktop):
+    for path in paths:
+        for live in desktop:
+            if path == live or path in live.parents or live in path.parents:
+                raise ValueError(
+                    f"Private path overlaps a desktop path: {path} and {live}"
+                )
+
+
+def owned_path(path, file_type, forbidden_permissions=0):
+    info = path.lstat()
+    if (
+        stat.S_IFMT(info.st_mode) != file_type
+        or info.st_uid != os.getuid()
+        or info.st_mode & forbidden_permissions
+    ):
+        raise ValueError(f"Expected a private user-owned path: {path}")
+    return info.st_dev, info.st_ino
+
+
+def desktop_metadata(runtime, state):
+    paths = [runtime / relative for relative in SOCKETS.values()]
+    paths += [state / relative for relative in STORES]
+    result = {}
+    for path in paths:
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            result[path] = None
+        else:
+            result[path] = (info.st_dev, info.st_ino, info.st_mode, info.st_mtime_ns)
+    return result
+
+
+def private_environment(args, desktop, desktop_before):
+    runtime = absolute(args.xdg_runtime_dir)
+    state = absolute(args.xdg_state_home)
+    reject_desktop((runtime, state), desktop)
+    env = {"XDG_RUNTIME_DIR": str(runtime), "XDG_STATE_HOME": str(state)}
+    for name, value in env.items():
+        provided = os.environ.get(name)
+        if not provided or str(absolute(Path(provided))) != value:
+            raise ValueError(
+                f"Pass both the private Seat environment and its {name} path"
+            )
+    if os.environ.get("WLR_BACKENDS") != "headless":
+        raise ValueError("Run this fixture from a headless Seat")
+    owned_path(runtime, stat.S_IFDIR, 0o077)
+    display = os.environ.get("WAYLAND_DISPLAY", "")
+    if not display or Path(display).name != display:
+        raise ValueError("The Seat's Wayland socket must be inside its private runtime")
+    owned_path(runtime / display, stat.S_IFSOCK)
+    socket = runtime / SOCKETS[args.browser]
+    owned_path(socket.parent, stat.S_IFDIR, 0o022)
+    socket_id = owned_path(socket, stat.S_IFSOCK)
+    if any(info and info[:2] == socket_id for info in desktop_before.values()):
+        raise ValueError("The Seat socket aliases a desktop endpoint")
+
+    if not state.exists():
+        owned_path(state.parent, stat.S_IFDIR, 0o022)
+        state.mkdir(mode=0o700)
+    owned_path(state, stat.S_IFDIR, 0o022)
+    for relative in (*STORES, "browser-cli"):
+        try:
+            owned_path(state / relative, stat.S_IFDIR, 0o022)
+        except FileNotFoundError:
+            pass
+    # Do not forward desktop endpoints, tab/session overrides, or credentials.
+    return env, socket
+
+
+def installed_binary(path):
+    binary = absolute(path)
+    checkout = Path(__file__).resolve().parents[1]
+    if (
+        checkout in binary.parents
+        or not binary.is_file()
+        or not os.access(binary, os.X_OK)
+    ):
+        raise ValueError(
+            f"Provide an installed browser-cli executable, not a build artifact: {path}"
+        )
+    return binary
+
+
+def error_page(name):
+    return f"""<!doctype html><title>{name} errors</title>
+<p id="page">{name} fixture loaded</p>
+<script>
+console.log('fixture-log-{name}');
+console.error('fixture-error-{name}');
+throw new Error('fixture-exception-{name}');
+</script>"""
+
+
+@contextmanager
+def serve_pages():
+    pages = {
+        "primary.html": error_page("primary"),
+        "second.html": error_page("second"),
+        "clean.html": '<!doctype html><title>Clean fixture</title><p id="page">Clean document</p>',
+        "controls.html": CONTROLS_PAGE,
+        "edits.html": EDITS_PAGE,
+        "edits-next.html": EDITS_PAGE,
+        "blocked.html": BLOCKED_PAGE,
+        "waits.html": WAITS_PAGE,
+        "pending.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>',
+    }
+    pending, release = Event(), Event()
+    requests = Counter()
+
+    class Handler(SimpleHTTPRequestHandler):
+        def do_GET(self):
+            name = self.path.removeprefix("/")
+            if name not in pages:
+                self.send_error(404)
+                return
+            requests[name] += 1
+            if name == "pending.svg":
+                pending.set()
+                if not release.wait(20):
+                    self.send_error(504)
+                    return
+            super().do_GET()
+
+        def end_headers(self):
+            self.send_header("Cache-Control", "no-store")
+            super().end_headers()
+
+        def log_message(self, *_args):
+            pass
+
+    with TemporaryDirectory(prefix="browser-daemon-page-") as directory:
+        for name, html in pages.items():
+            (Path(directory) / name).write_text(html, encoding="utf-8")
+        factory = partial(Handler, directory=directory)
+        with ThreadingHTTPServer(("127.0.0.1", 0), factory) as server:
+            worker = Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                yield (
+                    f"http://127.0.0.1:{server.server_port}",
+                    requests,
+                    pending,
+                    release,
+                )
+            finally:
+                release.set()
+                server.shutdown()
+                worker.join()
+
+
+class Page:
+    def __init__(self, binary, backend, env, socket, origin):
+        self.session = f"daemon-page-{uuid4().hex}"
+        self.command = [binary, "--browser", backend, "--session", self.session]
+        self.env, self.socket, self.origin = env, socket, origin
+        self.socket_id = owned_path(socket, stat.S_IFSOCK)
+        self.open_attempted = False
+        self.calls = 0
+
+    def run(self, *args):
+        owned_path(self.socket.parent, stat.S_IFDIR, 0o022)
+        require(
+            owned_path(self.socket, stat.S_IFSOCK) == self.socket_id,
+            "Seat socket changed",
+        )
+        self.calls += 1
+        return subprocess.run(
+            [*self.command, *args],
+            env=self.env,
+            capture_output=True,
+            encoding="utf-8",
+            timeout=8,
+        )
+
+    def call(self, *args):
+        result = self.run(*args)
+        require(result.returncode == 0, result)
+        return result.stdout.strip()
+
+    def close(self):
+        try:
+            bound = [row["id"] for row in self.array("tabs", "list") if row["selected"]]
+        finally:
+            self.call("close")
+        require(len(bound) == 1, (self.session, bound))
+        remaining = self.array("tabs", "list")
+        require(
+            all(row["id"] != bound[0] for row in remaining),
+            f"Closed tab {bound[0]} is still present",
+        )
+
+    def wait(self, *condition, timeout_ms=2500, expires=False):
+        args = ("wait", *condition, "--timeout-ms", str(timeout_ms))
+        if expires:
+            result = self.run(*args)
+            require(
+                result.returncode > 0
+                and not result.stdout
+                and "Timed out" in result.stderr,
+                result,
+            )
+        else:
+            self.call(*args)
+
+    def open(self, name, *, complete=True):
+        url = f"{self.origin}/{name}"
+        self.open_attempted = True
+        self.call("open", url)
+        self.wait("--url", url)
+        if complete:
+            self.wait("--load", "complete")
+        require(self.call("get", "url") == url, f"Wrong document: expected {url}")
+        return url
+
+    def array(self, *args):
+        return decode_array(self.call("--json", *args))
+
+    def snapshot(self):
+        raw = self.call("--json", "snapshot", "-ic")
+        rows = decode_array(raw)
+        refs = [row.get("ref") for row in rows]
+        require(
+            all(
+                isinstance(ref, str) and ref.startswith("@") and len(ref) > 1
+                for ref in refs
+            ),
+            rows,
+        )
+        require(len(set(refs)) == len(refs), rows)
+        print(
+            f"  snapshot: {len(rows)} controls, {len(raw.encode('utf-8'))} JSON bytes"
+        )
+        return rows
+
+    def text(self, selector, expected):
+        actual = self.call("get", "text", selector)
+        require(
+            actual == expected, f"{selector}: expected {expected!r}, got {actual!r}"
+        )
+
+    def count(self, selector, expected):
+        actual = self.call("get", "count", selector)
+        require(
+            actual == str(expected),
+            f"{selector}: expected count {expected}, got {actual!r}",
+        )
+
+
+def decode_array(raw):
+    rows = json.loads(raw)
+    require(isinstance(rows, list) and all(isinstance(row, dict) for row in rows), rows)
+    return rows
+
+
+def check_event(rows, field, marker, url, other, *, kind=None):
+    require(all(f"-{other}" not in row[field] for row in rows), rows)
+    hits = [row for row in rows if marker in row[field]]
+    require(len(hits) == 1, (marker, rows))
+    event = hits[0]
+    if kind is not None:
+        require(event["type"] == kind, event)
+    if "url" in event:
+        require(isinstance(event["url"], str) and event["url"] in ("", url), event)
+    for key in ("lineNumber", "columnNumber"):
+        if key in event:
+            require(type(event[key]) is int, event)
+
+
+def check_runtime_tab(page, name, url, other):
+    page.text("#page", f"{name} fixture loaded")
+    logs = page.array("runtime", "console")
+    errors = page.array("runtime", "exceptions")
+    check_event(logs, "text", f"fixture-log-{name}", url, other, kind="log")
+    check_event(logs, "text", f"fixture-error-{name}", url, other, kind="error")
+    check_event(errors, "message", f"fixture-exception-{name}", url, other)
+
+
+def check_runtime(primary, second, requests):
+    primary_url = primary.open("primary.html")
+    second_url = second.open("second.html")
+    check_runtime_tab(primary, "primary", primary_url, "second")
+    check_runtime_tab(second, "second", second_url, "primary")
+
+    primary.open("clean.html")
+    primary.text("#page", "Clean document")
+    require(
+        primary.call("get", "title") == "Clean fixture", "Wrong title after navigation"
+    )
+    for kind in ("console", "exceptions"):
+        clean = primary.array("runtime", kind)
+        require(clean == [], (kind, clean))
+    check_runtime_tab(second, "second", second_url, "primary")
+    require(
+        all(
+            requests[name] == 1
+            for name in ("primary.html", "second.html", "clean.html")
+        ),
+        requests,
+    )
+
+
+def control(rows, label, role, context=None):
+    matches = [
+        row
+        for row in rows
+        if row["label"] == label
+        and row["role"] == role
+        and (context is None or context in row.get("context", ""))
+    ]
+    require(len(matches) == 1, (label, role, context, matches))
+    return matches[0]
+
+
+def check_controls(page):
+    page.open("controls.html")
+    rows = page.snapshot()
+    found = {label: control(rows, label, role) for label, role in CONTROLS.items()}
+    for label, state, expected in (
+        ("Notes", "readonly", True),
+        ("Country", "disabled", True),
+        ("Country", "selected", "Italy"),
+        ("Subscribe", "checked", True),
+    ):
+        actual = found[label].get(state)
+        require(type(actual) is type(expected) and actual == expected, found[label])
+    start = page.calls
+    page.call("fill", found["Name"]["ref"], "Sample")
+    page.call("click", found["Save"]["ref"])
+    page.text("#save-result", "Save: Sample")
+    print(
+        f"  found 6/6 labeled controls; fill, save and visible proof: {page.calls - start} commands"
+    )
+
+
+def edit_ref(page, item):
+    return control(page.snapshot(), "Edit", "button", f"Item {item}")["ref"]
+
+
+def is_stale(result):
+    error = result.stderr.lower()
+    return (
+        result.returncode > 0
+        and not result.stdout
+        and ("stale" in error or "detached" in error)
+    )
+
+
+def check_edits(page):
+    page.open("edits.html")
+    rows = page.snapshot()
+    control(rows, "Edit", "button", "Item A")
+    old_b = control(rows, "Edit", "button", "Item B")["ref"]
+    page.count("#items button", 2)
+    page.call("click", "#prepend")
+    page.text("#order", "Rows: New,A,B")
+    page.count("#items button", 3)
+
+    prior = page.run("click", old_b)
+    page.text("#edits", "Edits: none" if prior.returncode else "Edits: B")
+    require(prior.returncode == 0 or is_stale(prior), prior)
+    current_b = edit_ref(page, "B")
+    page.call("click", current_b)
+    expected = "Edits: B" if prior.returncode else "Edits: B,B"
+    page.text("#edits", expected)
+
+    page.call("click", "#replace")
+    page.text("#replacement", "Replaced B")
+    replacement_b = edit_ref(page, "B")
+    detached = page.run("click", current_b)
+    page.text("#edits", expected)
+    require(is_stale(detached), detached)
+
+    page.open("edits-next.html")
+    new_b = edit_ref(page, "B")
+    previous_document = page.run("click", replacement_b)
+    page.text("#edits", "Edits: none")
+    require(is_stale(previous_document), previous_document)
+    page.call("click", new_b)
+    page.text("#edits", "Edits: B")
+
+
+def check_blocked(page):
+    page.open("blocked.html")
+    page.count(".duplicate", 2)
+    page.count("#missing", 0)
+    expected = "Values: fixed,first,second; Clicks: none"
+    page.call("click", "#inspect")
+    page.text("#outcome", expected)
+    failures = []
+    for args in (
+        ("click", "#disabled"),
+        ("click", "#covered"),
+        ("fill", "#readonly", "changed"),
+        ("fill", ".duplicate", "changed"),
+    ):
+        result = page.run(*args)
+        page.call("click", "#inspect")
+        actual = page.call("get", "text", "#outcome")
+        rejected = result.returncode > 0 and not result.stdout and result.stderr.strip()
+        if not rejected or actual != expected:
+            failures.append((result, actual))
+    require(not failures, failures)
+
+
+def check_waits(page, pending, release):
+    page.open("waits.html", complete=False)
+    try:
+        require(pending.wait(3), "The document did not request the held image")
+        page.wait("--text", "Wait screen arrived")
+        page.wait("--load", "complete", timeout_ms=350, expires=True)
+    finally:
+        release.set()
+    page.wait("--load", "complete")
+    page.count("#subject", 1)
+    page.wait("#subject")
+    for predicate in (
+        ("#missing",),
+        ("--visible", "#subject"),
+        ("--text", "Waiting target"),
+        ("--url", "/not-navigated"),
+    ):
+        page.wait(*predicate, timeout_ms=350, expires=True)
+    page.call("click", "#show")
+    page.wait("--visible", "#subject")
+    page.wait("--text", "Waiting target")
+    page.wait("--ready", "#subject", timeout_ms=350, expires=True)
+    page.call("click", "#enable")
+    page.wait("--ready", "#subject")
+    page.text("#ready-state", "Enabled")
+
+
+def record_case(failures, name, action, *args):
+    try:
+        action(*args)
+    except (
+        AssertionError,
+        KeyError,
+        ValueError,
+        OSError,
+        subprocess.TimeoutExpired,
+    ) as error:
+        failures.append(name)
+        print(f"FAIL {name}: {error}", flush=True)
+    else:
+        print(f"PASS {name}", flush=True)
+
+
+def exercise(binary, backend, env, socket, failures):
+    with serve_pages() as (origin, requests, pending, release):
+        primary, second = (Page(binary, backend, env, socket, origin) for _ in range(2))
+        try:
+            record_case(
+                failures,
+                "runtime and clean navigation",
+                check_runtime,
+                primary,
+                second,
+                requests,
+            )
+            record_case(failures, "six controls and states", check_controls, primary)
+            record_case(
+                failures, "repeated Edit and stale references", check_edits, primary
+            )
+            record_case(failures, "blocked actions and counts", check_blocked, primary)
+            record_case(
+                failures,
+                "wait predicates and timeouts",
+                check_waits,
+                primary,
+                pending,
+                release,
+            )
+        finally:
+            for name, page in (("primary", primary), ("second", second)):
+                if page.open_attempted:
+                    record_case(failures, f"close {name} session", page.close)
+                    print(
+                        f"  {name}: {page.calls} CLI commands including checks and cleanup"
+                    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--browser", choices=tuple(SOCKETS), required=True)
+    parser.add_argument("--xdg-runtime-dir", type=Path, required=True)
+    parser.add_argument("--xdg-state-home", type=Path, required=True)
+    args = parser.parse_args()
+    desktop = desktop_roots()
+    try:
+        binary = installed_binary(args.binary)
+        before = desktop_metadata(*desktop)
+        env, socket = private_environment(args, desktop, before)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+
+    failures = []
+    try:
+        exercise(binary, args.browser, env, socket, failures)
+    finally:
+        record_case(
+            failures,
+            "desktop socket and session-store metadata unchanged",
+            lambda: require(
+                desktop_metadata(*desktop) == before, "Desktop metadata changed"
+            ),
+        )
+    if failures:
+        raise SystemExit(f"{args.browser}: {len(failures)} failed checks")
+
+
+if __name__ == "__main__":
+    main()
