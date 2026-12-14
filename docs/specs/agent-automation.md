@@ -35,12 +35,12 @@ Unchecked items still need acceptance evidence on one or more backends. Use `bro
 - [ ] **Browser dependency: error console.** `runtime console` must include page console messages, including `console.error`. `runtime exceptions` must report uncaught JavaScript errors. An error during initial page load must be readable after `open` without reloading or repeating the action.
 - [ ] On both `--browser browser` and `--browser agent`, use the selected tab and instance for `runtime_console` and `runtime_exceptions`. Return a JSON array for the current document only. Use `[]` for available capture with no events and an explicit error when capture is unavailable. Never mix events from other tabs, private windows or the previous document.
 - [ ] Report console `type` and `text`, or exception `message`, plus `url`, `lineNumber` and `columnNumber` when available. Support machine-readable output.
-- [ ] `failed-requests` distinguishes HTTP status ≥400, network or TLS failure, and unavailable status data. Exclude headers, bodies, URL user information, query strings and fragments. Daemons return current-document events. Chromium listens for new main-document HTTP events during a bounded `--wait-ms` interval.
+- [x] `failed-requests` distinguishes HTTP status ≥400, network or TLS failure, and unavailable status data. Exclude headers, bodies, URL user information, query strings and fragments. Daemons return current-document events. Chromium listens for new main-document HTTP events during a bounded `--wait-ms` interval.
 - [ ] Support element screenshots, lossless output, adjustable JPEG quality and annotations that correspond to snapshot references.
 
 ### Backend discovery and instructions
 
-- [ ] `browser-cli --json capabilities` must identify the selected backend and supported operations. Never switch engines to satisfy a missing capability.
+- [x] `browser-cli --json capabilities` must identify the selected backend and supported operations. Never switch engines to satisfy a missing capability.
 - [ ] Align help and the `browser-cli` skill with actual backend support. Document native Chromium uploads. Remove the first-tab upload workaround. Do not advertise a wait until it checks its condition.
 
 ## How it works
@@ -77,7 +77,7 @@ Real-page tests run with `python3 -B tests/chromium_waits.py target/debug/browse
 
 VERIFIED on 2026-12-14: the installed CLI from `b935c58` and private Chromium on both hosts discovered 6/6 labeled controls and 2/2 nested buttons. The original B reference still selected B after insertion. The 100-row check retained 100 distinct identities in 3,865 bytes on both runs. It used two commands before the effect check. Byte counts vary with reference length. `tests/chromium_find.py` ranked the synthetic Delivery destination first on both hosts and did not activate a control.
 
-VERIFIED on aso and agent-server with the installed Browser and Agent executables (SHA-256 prefixes `b299d91d` and `9dd5af43`): `--diagnostics-only` distinguished an HTTP 503 from a dropped connection, stripped private URL components and checked tab and document isolation. Unavailable console, exception and file-picker operations failed explicitly. This does not prove event capture or desktop file selection.
+VERIFIED on aso and agent-server with the installed Browser and Agent executables (SHA-256 prefixes `b299d91d` and `9dd5af43`): `--diagnostics-only` distinguished an HTTP 503, a dropped connection and a TLS failure, stripped private URL components and checked tab and document isolation. Unavailable console and exception queries failed explicitly. The headless Agent rejected attachment. This does not prove event capture or desktop file selection.
 
 ### Baseline and acceptance fixtures
 

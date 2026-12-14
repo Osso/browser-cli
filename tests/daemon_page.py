@@ -23,6 +23,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
+from time import sleep
 from uuid import uuid4
 
 import daemon_controls
@@ -240,7 +241,7 @@ def error_page(name):
 console.log('fixture-log-{name}');
 console.error('fixture-error-{name}');
 throw new Error('fixture-exception-{name}');
-</script>"""
+</script><p id="{name}-loaded">Loaded</p>"""
 
 
 @contextmanager
@@ -261,7 +262,7 @@ def serve_pages(tls):
         });</script>""",
         "primary.html": error_page("primary"),
         "second.html": error_page("second"),
-        "clean.html": '<!doctype html><title>Clean fixture</title><p id="page">Clean document</p>',
+        "clean.html": '<!doctype html><title>Clean fixture</title><p id="clean-loaded">Clean document</p>',
         "controls.html": CONTROLS_PAGE,
         "edits.html": EDITS_PAGE,
         "edits-next.html": EDITS_PAGE,
@@ -289,6 +290,8 @@ def serve_pages(tls):
                 self.send_error(404)
                 return
             requests[name] += 1
+            if name == "clean.html":
+                sleep(0.65)
             if name == "pending.svg":
                 pending.set()
                 if not release.wait(20):
@@ -455,14 +458,25 @@ def check_runtime_tab(page, name, url, other):
     check_event(errors, "message", f"fixture-exception-{name}", url, other)
 
 
+def open_marked(page, name):
+    url = f"{page.origin}/{name}.html"
+    page.open_attempted = True
+    reply = page.call("open", url)
+    if name == "clean":
+        require("primary errors" not in reply, reply)
+    page.wait(f"#{name}-loaded", timeout_ms=8000)
+    require(page.call("get", "url") == url, url)
+    return url
+
+
 def check_runtime(primary, second, requests):
-    primary_url = primary.open("primary.html")
-    second_url = second.open("second.html")
+    primary_url = open_marked(primary, "primary")
+    second_url = open_marked(second, "second")
     check_runtime_tab(primary, "primary", primary_url, "second")
     check_runtime_tab(second, "second", second_url, "primary")
 
-    primary.open("clean.html")
-    primary.text("#page", "Clean document")
+    open_marked(primary, "clean")
+    primary.text("#clean-loaded", "Clean document")
     require(
         primary.call("get", "title") == "Clean fixture", "Wrong title after navigation"
     )
@@ -688,7 +702,12 @@ def exercise(binary, backend, env, socket, failures, args):
                 tls,
             )
             if args.diagnostics_only:
-                return
+                commands = json.loads(primary.call("--json", "capabilities"))[
+                    "commands"
+                ]
+                if not {"runtime console", "runtime exceptions"}.issubset(commands):
+                    print("NOT PROVEN: daemon does not advertise both runtime queries")
+                    return
             record_case(
                 failures,
                 "runtime and clean navigation",
@@ -697,6 +716,8 @@ def exercise(binary, backend, env, socket, failures, args):
                 second,
                 requests,
             )
+            if args.diagnostics_only:
+                return
             record_case(failures, "six controls and states", check_controls, primary)
             record_case(
                 failures, "repeated Edit and stale references", check_edits, primary
