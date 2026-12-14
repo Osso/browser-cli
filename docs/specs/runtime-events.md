@@ -14,7 +14,7 @@
 
 ### Chromium CDP
 
-- [ ] Collect events over a CDP connection to the selected tab during `--wait-ms`, with a reload only when requested. This is not a query for a daemon's stored current-document events. Preserve existing CDP event fields and output.
+- [x] Collect events over a CDP connection to the selected tab during `--wait-ms`, with a reload only when requested. This is not a query for a daemon's stored current-document events. Preserve existing CDP event fields and output.
 
 ## How it works
 
@@ -29,6 +29,7 @@
 ## Tests asserting this spec
 
 - `src/runtime.rs`, `runtime::tests` — daemon result decoding, ordered text and JSON output, empty results, malformed results with no partial output, and CDP console and exception conversion and text output.
+- `tests/chromium_runtime.py` — real Chromium captures `console.error` and an uncaught exception during an explicit reload, then reports empty arrays on a clean document.
 - `tests/cli.rs`, `runtime_*` — daemon request names and selected tab, empty vs unavailable capture and rejection of CDP options.
 
 ## Known gaps (current cycle)
