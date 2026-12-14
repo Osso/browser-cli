@@ -1,6 +1,8 @@
+use crate::{cdp, controls};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use image::{ImageFormat, codecs::jpeg::JpegEncoder};
+use serde_json::{Value, json};
 
 const DEFAULT_JPEG_QUALITY: u8 = 15;
 const JPEG_QUALITY_RANGE: std::ops::RangeInclusive<i64> = 1..=100;
@@ -19,10 +21,10 @@ pub(crate) struct ScreenshotArgs {
     /// Capture the full page
     #[arg(short, long)]
     pub full: bool,
-    /// Capture the element that matches this CSS selector
+    /// Capture one CSS, role/name or reference target
     #[arg(long, conflicts_with = "full")]
     pub element: Option<String>,
-    /// Annotate the screenshot
+    /// Label visible controls with their snapshot references
     #[arg(long, conflicts_with_all = ["element", "full"])]
     pub annotate: bool,
     /// Output image format
@@ -66,8 +68,12 @@ impl ScreenshotArgs {
     }
 
     pub fn save_png(&self, data: &str) -> Result<()> {
+        self.save_with_overlay(data, None)
+    }
+
+    fn save_with_overlay(&self, data: &str, overlay: Option<&str>) -> Result<()> {
         self.validate()?;
-        let bytes = self.encode_output(data)?;
+        let bytes = self.encode_output(data, overlay)?;
         let path = self.path();
         std::fs::write(path, bytes)
             .with_context(|| format!("Failed to write screenshot to {path}"))?;
@@ -75,18 +81,31 @@ impl ScreenshotArgs {
         Ok(())
     }
 
-    fn encode_output(&self, data: &str) -> Result<Vec<u8>> {
+    fn encode_output(&self, data: &str, overlay: Option<&str>) -> Result<Vec<u8>> {
         let png = STANDARD
             .decode(data.trim())
             .context("Invalid base64 screenshot payload")?;
-        let image = image::load_from_memory_with_format(&png, ImageFormat::Png)
+        let mut image = image::load_from_memory_with_format(&png, ImageFormat::Png)
             .context("Failed to decode screenshot PNG")?;
         // The image decoder reads the pixels without validating the end chunk.
         ensure!(
             png.ends_with(PNG_END_CHUNK),
             "Screenshot PNG has no valid end chunk"
         );
-        if self.format == ScreenshotFormat::Png {
+        if let Some(data) = overlay {
+            let labels =
+                image::load_from_memory_with_format(&STANDARD.decode(data)?, ImageFormat::Png)?;
+            ensure!(
+                image.width() == labels.width() && image.height() == labels.height(),
+                "Viewport changed during capture"
+            );
+            image::imageops::overlay(&mut image, &labels, 0, 0);
+            if self.format == ScreenshotFormat::Png {
+                let mut encoded = std::io::Cursor::new(Vec::new());
+                image.write_to(&mut encoded, ImageFormat::Png)?;
+                return Ok(encoded.into_inner());
+            }
+        } else if self.format == ScreenshotFormat::Png {
             return Ok(png);
         }
 
@@ -97,6 +116,27 @@ impl ScreenshotArgs {
             .context("Failed to encode screenshot as JPEG")?;
         Ok(jpeg)
     }
+}
+
+pub async fn capture_chromium(config: &cdp::BrowserConfig, args: ScreenshotArgs) -> Result<()> {
+    args.validate()?;
+    let mut connection = cdp::connect_selected(config).await?;
+    let mut params =
+        json!({"format":"png", "captureBeyondViewport":args.full || args.element.is_some()});
+    if let Some(target) = &args.element {
+        let script = format!("controls.clip({})", json!(target));
+        params["clip"] = controls::evaluate(&mut connection, &script, true).await?;
+    }
+    let overlay = if args.annotate {
+        let layer =
+            controls::evaluate(&mut connection, include_str!("annotations.js"), true).await?;
+        Some(serde_json::from_value::<String>(layer)?)
+    } else {
+        None
+    };
+    let result: Value = connection.send("Page.captureScreenshot", params).await?;
+    let data = result["data"].as_str().context("No screenshot data")?;
+    args.save_with_overlay(data, overlay.as_deref())
 }
 
 #[cfg(test)]

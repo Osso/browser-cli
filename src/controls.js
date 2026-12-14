@@ -232,5 +232,23 @@
     }
   }
 
-  return globalThis[key] = { select, snapshot, bounds, visible, reference };
+  function clip(selector) {
+    const matches = select(selector);
+    if (matches.length !== 1) throw new Error("Screenshot requires one target");
+    if (!visible(matches[0])) {
+      throw new Error("Screenshot target is not visible");
+    }
+    const rect = bounds(matches[0], false);
+    return { ...rect, x: rect.x + scrollX, y: rect.y + scrollY, scale: 1 };
+  }
+
+  return globalThis[key] = {
+    select,
+    snapshot,
+    bounds,
+    visible,
+    reference,
+    walk,
+    clip,
+  };
 })();

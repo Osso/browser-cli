@@ -1,7 +1,4 @@
 use anyhow::{Context, Result, bail};
-use base64::Engine;
-use image::ImageFormat;
-use image::codecs::jpeg::JpegEncoder;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -19,7 +16,6 @@ const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_SCREENSHOT_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const ENPASS_FILL_TIMEOUT: Duration = Duration::from_secs(70);
-const SCREENSHOT_JPEG_QUALITY: u8 = 15;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SharedBackend {
@@ -112,7 +108,7 @@ async fn send(
     instance: Option<&str>,
 ) -> Result<serde_json::Value> {
     let socket = socket_path(backend, std::env::var_os("XDG_RUNTIME_DIR"))?;
-    let max_response_bytes = if command == "screenshot" {
+    let max_response_bytes = if command.starts_with("screenshot") {
         MAX_SCREENSHOT_RESPONSE_BYTES
     } else {
         MAX_RESPONSE_BYTES
@@ -150,9 +146,7 @@ pub async fn run(
     match command {
         Command::Tabs { action } => run_tabs_command(backend, action, selection, json).await,
         Command::Open { url } => open_url(backend, selection, &url).await,
-        Command::Screenshot { path, full } => {
-            take_screenshot(backend, selection, &path, full).await
-        }
+        Command::Screenshot(args) => take_screenshot(backend, selection, args).await,
         Command::Wait(args) => wait_command(backend, selection, args).await,
         Command::Find { query } => {
             let (tab, instance) = resolve_tab(backend, selection).await?;
@@ -204,39 +198,27 @@ async fn run_tabs_command(
 async fn take_screenshot(
     backend: SharedBackend,
     selection: TargetSelection,
-    path: &str,
-    full: bool,
+    args: crate::screenshot::ScreenshotArgs,
 ) -> Result<()> {
-    if full {
+    args.validate()?;
+    if args.full {
         bail!(
             "--full screenshot is not supported by --browser {}",
             backend.flag_name()
         );
     }
-    let (tab_id, instance) = resolve_tab(backend, selection).await?;
-    let result = send(backend, tab_id, "screenshot", "", instance.as_deref()).await?;
-    let encoded = result
-        .as_str()
-        .context("Browser screenshot response is not text")?;
-    let jpeg = transcode_base64_png_to_jpeg(encoded)?;
-    std::fs::write(path, jpeg).with_context(|| format!("Failed to write screenshot to {path}"))?;
-    println!("✓ Screenshot saved to {path}");
-    Ok(())
-}
-
-fn transcode_base64_png_to_jpeg(encoded: &str) -> Result<Vec<u8>> {
-    let png_bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded.trim())
-        .context("Invalid base64 screenshot payload")?;
-    let dynamic = image::load_from_memory_with_format(&png_bytes, ImageFormat::Png)
-        .context("Failed to decode screenshot PNG")?;
-    let rgb = dynamic.to_rgb8();
-    let mut jpeg = Vec::new();
-    let mut encoder = JpegEncoder::new_with_quality(&mut jpeg, SCREENSHOT_JPEG_QUALITY);
-    encoder
-        .encode_image(&rgb)
-        .context("Failed to encode screenshot as JPEG")?;
-    Ok(jpeg)
+    let (command, argument) = match args.element.as_deref() {
+        Some(target) => ("screenshot_element", target),
+        None if args.annotate => ("screenshot_annotated", ""),
+        None => ("screenshot", ""),
+    };
+    let (tab, instance) = resolve_tab(backend, selection).await?;
+    let result = send(backend, tab, command, argument, instance.as_deref()).await?;
+    args.save_png(
+        result
+            .as_str()
+            .context("Browser screenshot response is not text")?,
+    )
 }
 
 async fn wait_command(
@@ -940,19 +922,5 @@ mod tests {
             let pair: serde_json::Value = serde_json::from_str(&argument).unwrap();
             assert_eq!(pair.as_array().unwrap().len(), 2);
         }
-    }
-
-    #[test]
-    fn transcode_base64_png_to_jpeg_handles_rgba_and_produces_valid_jpeg() {
-        let rgba = image::RgbaImage::from_pixel(4, 3, image::Rgba([200, 40, 10, 255]));
-        let mut png = std::io::Cursor::new(Vec::new());
-        image::DynamicImage::ImageRgba8(rgba)
-            .write_to(&mut png, ImageFormat::Png)
-            .unwrap();
-        let encoded = base64::engine::general_purpose::STANDARD.encode(png.into_inner());
-        let jpeg = transcode_base64_png_to_jpeg(&encoded).unwrap();
-        assert_eq!(&jpeg[..2], &[0xFF, 0xD8]);
-        let decoded = image::load_from_memory_with_format(&jpeg, ImageFormat::Jpeg).unwrap();
-        assert_eq!((decoded.width(), decoded.height()), (4, 3));
     }
 }

@@ -143,25 +143,6 @@ pub async fn cmd_press(config: &BrowserConfig, key: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn cmd_screenshot(config: &BrowserConfig, path: &str, full: bool) -> Result<()> {
-    let mut cdp = cdp::connect_selected(config).await?;
-    let mut params = serde_json::json!({ "format": "jpeg", "quality": 15 });
-    if full {
-        params["captureBeyondViewport"] = serde_json::json!(true);
-    }
-    let result = cdp.send("Page.captureScreenshot", params).await?;
-    let data = result
-        .get("data")
-        .and_then(|d| d.as_str())
-        .context("No screenshot data")?;
-
-    use base64::Engine;
-    let bytes = base64::engine::general_purpose::STANDARD.decode(data)?;
-    std::fs::write(path, bytes)?;
-    println!("✓ Screenshot saved to {}", path);
-    Ok(())
-}
-
 pub async fn cmd_eval(config: &BrowserConfig, script: &str, json: bool) -> Result<()> {
     let mut cdp = cdp::connect_selected(config).await?;
     let result = cdp.eval(script).await?;

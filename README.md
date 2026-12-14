@@ -120,7 +120,7 @@ browser-cli --browser browser --tab 9 eval 'document.title'
 browser-cli --browser browser --tab 9 eval "performance.getEntriesByType('resource').map(r => [r.name, r.responseStatus, r.duration])"
 ```
 
-`--json tabs new [URL]` returns one object with a numeric `id`, `title`, `url`, `loaded`, and `instance`. Both `tabs new` and `open` add `https://` to a host without a scheme and accept explicit HTTP URLs. `--json get title` and `--json get url` return the same field objects as Chromium. Fill and type send `[selector,text]` as a JSON string and do not echo either value. `screenshot` requests a base64 PNG of the visible viewport, transcodes it to JPEG quality 15 to match Chromium output, and rejects `--full`. `wait <ms>` sleeps locally; `wait <selector>` checks attachment, even for hidden elements. Other [wait conditions](#wait) require the daemon's `wait_state` command and fail on an older daemon. `back`, `forward`, and `reload` map directly to the daemon's `back`, `forward`, and `reload` requests.
+`--json tabs new [URL]` returns one object with a numeric `id`, `title`, `url`, `loaded`, and `instance`. Both `tabs new` and `open` add `https://` to a host without a scheme and accept explicit HTTP URLs. `--json get title` and `--json get url` return the same field objects as Chromium. Fill and type send `[selector,text]` as a JSON string and do not echo either value. `screenshot` requests a PNG and writes JPEG quality 15 by default. Set `--format png` for lossless output or `--quality 1..100` for JPEG. Daemons reject `--full`; element capture and annotations require their corresponding capabilities. `wait <ms>` sleeps locally; `wait <selector>` checks attachment, even for hidden elements. Other [wait conditions](#wait) require the daemon's `wait_state` command and fail on an older daemon. `back`, `forward`, and `reload` map directly to the daemon's `back`, `forward`, and `reload` requests.
 
 On `--browser browser`, `eval` runs JavaScript in a separate WebKit world on the selected Agent tab. It can read and modify the document but cannot see page-script globals. Results print as JSON; use `--json` for compact output. The page determines which resource timing details are available.
 
@@ -245,6 +245,8 @@ browser-cli --browser chromium tabs switch <index>        # Rebind --session to 
 browser-cli --browser chromium screenshot                 # Save to /tmp/claude/screenshot.jpg
 browser-cli --browser chromium screenshot path.jpg        # Save to path
 browser-cli --browser chromium screenshot --full path.jpg # Full page
+browser-cli --browser chromium screenshot --element '#preview' --format png preview.png
+browser-cli --browser chromium screenshot --annotate --quality 90 controls.jpg
 ```
 
 ### Chromium interactive snapshots

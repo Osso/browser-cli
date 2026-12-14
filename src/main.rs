@@ -7,6 +7,7 @@ mod controls;
 mod fake_cdp;
 mod find;
 mod runtime;
+mod screenshot;
 mod shared;
 mod snapshot;
 #[cfg(test)]
@@ -146,15 +147,8 @@ enum Command {
     /// Press a key
     #[command(visible_alias = "key")]
     Press { key: String },
-    /// Take a screenshot (JPEG format, quality 15)
-    Screenshot {
-        /// Output path
-        #[arg(default_value = "/tmp/claude/screenshot.jpg")]
-        path: String,
-        /// Full page screenshot
-        #[arg(short, long)]
-        full: bool,
-    },
+    /// Capture the viewport, an element, or an annotated view (default JPEG quality 15)
+    Screenshot(screenshot::ScreenshotArgs),
     /// Evaluate JavaScript
     Eval { script: String },
     /// Get page information
@@ -521,7 +515,7 @@ async fn run_basic_page_command(
             commands::cmd_attach(browser, &selector, &files).await
         }
         Command::Press { key } => commands::cmd_press(browser, &key).await,
-        Command::Screenshot { path, full } => commands::cmd_screenshot(browser, &path, full).await,
+        Command::Screenshot(args) => screenshot::capture_chromium(browser, args).await,
         Command::Eval { script } => commands::cmd_eval(browser, &script, json).await,
         Command::Get { what } => commands::cmd_get(browser, &what, json).await,
         Command::Wait(args) => commands::cmd_wait(browser, args).await,
