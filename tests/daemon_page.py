@@ -23,7 +23,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
-from time import sleep
+from time import monotonic, sleep
 from uuid import uuid4
 
 import daemon_controls
@@ -466,6 +466,12 @@ def open_marked(page, name):
         require("primary errors" not in reply, reply)
     page.wait(f"#{name}-loaded", timeout_ms=8000)
     require(page.call("get", "url") == url, url)
+    # The daemon publishes cached tab titles separately from the page DOM.
+    expected = "Clean fixture" if name == "clean" else f"{name} errors"
+    deadline = monotonic() + 2.5
+    while (title := page.call("get", "title")) != expected:
+        require(monotonic() < deadline, (url, expected, title))
+        sleep(0.1)
     return url
 
 
@@ -477,9 +483,6 @@ def check_runtime(primary, second, requests):
 
     open_marked(primary, "clean")
     primary.text("#clean-loaded", "Clean document")
-    require(
-        primary.call("get", "title") == "Clean fixture", "Wrong title after navigation"
-    )
     for kind in ("console", "exceptions"):
         clean = primary.array("runtime", kind)
         require(clean == [], (kind, clean))
@@ -707,6 +710,9 @@ def exercise(binary, backend, env, socket, failures, args):
                 ]
                 if not {"runtime console", "runtime exceptions"}.issubset(commands):
                     print("NOT PROVEN: daemon does not advertise both runtime queries")
+                    open_marked(primary, "primary")
+                    open_marked(primary, "clean")
+                    print("PASS delayed navigation and cached title update")
                     return
             record_case(
                 failures,

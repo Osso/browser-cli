@@ -12,7 +12,7 @@ Unchecked items still need acceptance evidence on one or more backends. Use `bro
 - [ ] Resolve one target before an action. Report ambiguous matches. Never select the first match silently.
 - [ ] Wait up to a bounded deadline for the target to be ready. For clicks, require a visible, stable, enabled target that receives the pointer event. Do not click an overlay. For input, require an editable control. Report the failed condition and exit nonzero if it persists.
 - [ ] Distinguish existence from visibility and readiness. A hidden match cannot satisfy a visible wait. Support waits for text, URL and load state. A timeout or unsupported condition must never return success, including on Chromium.
-- [ ] Distinguish a navigation request from arrival. A delayed navigation must not pair a new URL with the previous document's title as proof of success.
+- [x] Distinguish a navigation request from arrival. A delayed navigation must not pair a new URL with the previous document's title as proof of success.
 - [ ] Check the actual recipient and page result in tests. Event dispatch alone does not prove that an application completed its operation. Do not replay a click to check it.
 
 ### P1 — Find and reuse the right control
@@ -77,7 +77,7 @@ Real-page tests run with `python3 -B tests/chromium_waits.py target/debug/browse
 
 VERIFIED on 2026-12-14: the installed CLI from `b935c58` and private Chromium on both hosts discovered 6/6 labeled controls and 2/2 nested buttons. The original B reference still selected B after insertion. The 100-row check retained 100 distinct identities in 3,865 bytes on both runs. It used two commands before the effect check. Byte counts vary with reference length. `tests/chromium_find.py` ranked the synthetic Delivery destination first on both hosts and did not activate a control.
 
-VERIFIED on aso and agent-server with the installed Browser and Agent executables (SHA-256 prefixes `b299d91d` and `9dd5af43`): `--diagnostics-only` distinguished an HTTP 503, a dropped connection and a TLS failure, stripped private URL components and checked tab and document isolation. Unavailable console and exception queries failed explicitly. The headless Agent rejected attachment. This does not prove event capture or desktop file selection.
+VERIFIED on aso and agent-server with the installed Browser and Agent executables (SHA-256 prefixes `b299d91d` and `9dd5af43`): `--diagnostics-only` distinguished an HTTP 503, a dropped connection and a TLS failure, stripped private URL components and checked tab and document isolation. Unavailable console and exception queries failed explicitly. The headless Agent rejected attachment. This does not prove event capture or desktop file selection. On both builds the delayed page's unique element appeared before its cached title. The fixture checks the new page marker, URL and subsequent title separately.
 
 ### Baseline and acceptance fixtures
 

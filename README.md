@@ -297,7 +297,7 @@ browser-cli --browser chromium wait --url '/receipt'
 browser-cli --browser chromium wait --load complete
 ```
 
-Choose one condition. URL and rendered-text matches use literal substrings. `interactive` also accepts `complete`. `--ready` requires one visible, stable, enabled target that receives a pointer at its center. The CLI checks every 200 ms and fails on timeout (30 s by default; WPE selector waits: 10 s). Set `--timeout-ms` on conditions, not sleeps. The daemon `open` requests navigation. Chromium `open` reads the title and URL together after the initial document has left the loading state. Use a page-specific wait to prove application readiness before acting.
+Choose one condition. URL and rendered-text matches use literal substrings. `interactive` also accepts `complete`. `--ready` requires one visible, stable, enabled target that receives a pointer at its center. The CLI checks every 200 ms and fails on timeout (30 s by default; WPE selector waits: 10 s). Set `--timeout-ms` on conditions, not sleeps. The daemon `open` requests navigation. `get title` reads a cached tab title that can update after the new document appears. Wait for unique content in the new page before relying on its state. Chromium `open` reads the title and URL together after the initial document has left the loading state. Use a page-specific wait to prove application readiness before acting.
 
 ### JavaScript
 
