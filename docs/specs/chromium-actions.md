@@ -4,11 +4,11 @@
 
 ## What it must do
 
-- [ ] Reject multiple CSS matches, including file inputs. Never act on the first match by default.
-- [ ] Wait up to three seconds for one visible, enabled element with the same identity, type and rectangle in two samples 50 ms apart. On timeout report the unmet condition and exit nonzero.
-- [ ] Click only when the center hits the target or an enabled descendant. Send one real pointer press and release. Do not click through an overlay.
-- [ ] `fill` replaces and `type` appends text in writable text-like inputs and textareas. Check again after focus. Never write to a replacement control. Emit one input event.
-- [ ] `attach` and file `fill` use the checked file input and Chromium's native events. Never repeat an action to check its result.
+- [x] Reject multiple CSS matches, including file inputs. Never act on the first match by default.
+- [x] Wait up to three seconds for one visible, enabled element with the same identity, type and rectangle in two samples 50 ms apart. On timeout report the unmet condition and exit nonzero.
+- [x] Click only when the center hits the target or an enabled descendant. Send one real pointer press and release. Do not click through an overlay.
+- [x] `fill` replaces and `type` appends text in writable text-like inputs and textareas. Check again after focus. Never write to a replacement control. Emit one input event.
+- [x] `attach` and file `fill` use the checked file input and Chromium's native events. Never repeat an action to check its result.
 
 ## How it works
 
