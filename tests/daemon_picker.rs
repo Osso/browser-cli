@@ -173,7 +173,7 @@ async fn attaches_picked_grants_on_the_same_connection_without_echoing_them() {
         .await;
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
+        std::str::from_utf8(&output.stdout).unwrap(),
         "✓ Attached 2 files\n"
     );
     assert!(output.stderr.is_empty(), "{output:?}");
