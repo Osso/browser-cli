@@ -2,6 +2,8 @@
 
 By default, `browser-cli` controls Agent tabs in the running [full browser](#shared-browser-daemon). It also supports the standalone agent daemon, Chromium CDP and WPE WebDriver. It does not require Node.js or Playwright.
 
+See the [agent automation roadmap](docs/specs/agent-automation.md) for planned changes and their acceptance tests. The commands below describe current behavior.
+
 ## Installation
 
 ### From releases

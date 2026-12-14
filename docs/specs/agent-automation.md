@@ -1,0 +1,90 @@
+# Agent browser automation
+
+This is the planned contract for `browser-cli`, starting with `--browser browser`.
+The CLI selects a background tab and reports results. The browser controls the
+page and records its events. See [backend selection and tab ownership](../../README.md#shared-browser-daemon).
+Unchecked items are requirements, not available commands. Examples of new syntax are proposals.
+
+## What it must do
+
+### P0 — Trust actions and waits
+
+- [ ] Resolve one target before an action. Report ambiguous matches. Never select the first match silently.
+- [ ] Wait up to a bounded deadline for the target to be ready. For clicks, require a visible, stable, enabled target that receives the pointer event. Do not click an overlay. For input, require an editable control. Report the failed condition and exit nonzero if it persists.
+- [ ] Distinguish existence from visibility and readiness. A hidden match cannot satisfy a visible wait. Support waits for text, URL and load state. A timeout or unsupported condition must never return success, including on Chromium.
+- [ ] Distinguish a navigation request from arrival. A delayed navigation must not pair a new URL with the previous document's title as proof of success.
+- [ ] Check the actual recipient and page result in tests. Event dispatch alone does not prove that an application completed its operation. Do not replay a click to check it.
+
+### P1 — Find and reuse the right control
+
+- [ ] Include labeled text fields, text areas, selects, checkboxes, radio buttons, links, buttons and equivalent interactive roles in `snapshot -ic`. Report accessible names and relevant states such as checked, selected, disabled and read-only.
+- [ ] Show short actionable references with enough context to distinguish repeated labels, for example `@e2 button "Edit" in "Item B"`. Support selection by role and name as well as CSS.
+- [ ] A reference must identify the original element in the selected tab and document. After inserting a row, `click @e2` must still target B or fail as stale, never click A. Reject detached, replaced and previous-document references.
+- [ ] Support subtree snapshots, search with context and differences from the previous snapshot of the same document. Never compare unrelated tabs or documents.
+
+### P2 — Complete common workflows without scripts
+
+- [ ] Select an option, check or uncheck a control, hover, and scroll. Verify the resulting selection, state, hover effect or scroll position.
+- [ ] Discover and act on controls in frames and open shadow roots. Identify the frame or host when needed to distinguish matches.
+- [ ] Attach files to the selected file input and verify the selected files. Close the selected Agent tab without changing another session's tab or the user's focus.
+
+### P3 — Diagnose a page from its own tab
+
+- [ ] **Browser dependency: error console.** `runtime console` must include page console messages, including `console.error`. `runtime exceptions` must report uncaught JavaScript errors. An error during initial page load must be readable after `open` without reloading or repeating the action.
+- [ ] Return message text, severity or event kind, and source URL, line and column when available. Distinguish no events from unavailable capture. Support machine-readable output. Never mix events from other tabs, private windows or the previous document.
+- [ ] Report failed requests and HTTP response status when available. Distinguish a connection failure from an HTTP error response and from unavailable status data.
+- [ ] Support element screenshots, lossless output, adjustable JPEG quality and annotations that correspond to snapshot references.
+
+### Backend discovery and instructions
+
+- [ ] `browser-cli --json capabilities` must identify the selected backend and supported operations. Never switch engines to satisfy a missing capability.
+- [ ] Align help and the `browser-cli` skill with actual backend support. Document native Chromium uploads. Remove the first-tab upload workaround. Do not advertise a wait until it checks its condition.
+
+## How it works
+
+- [Backend selection and shared daemon](../../README.md#shared-browser-daemon)
+- [Runtime evaluation](runtime-evaluation.md) and [WPE WebDriver](wpe-webdriver.md)
+
+## Implementation inventory
+
+| Repository | Current entry points | Responsibility |
+| --- | --- | --- |
+| `browser-cli` | `src/main.rs`, `src/shared.rs` | Arguments, backend selection, shared-tab requests and results |
+| `browser-cli` | `src/commands.rs`, `src/snapshot.rs`, `src/cdp.rs`, `src/runtime.rs` | Chromium actions, inspection and runtime events |
+| `browser-cli` | `src/wpe.rs` | Explicit WebDriver backend |
+| `browser` | `src/shared_tab.rs`, `src/browser/cli_target.rs` | Shared protocol, Agent tab selection and navigation |
+| `browser` | `src/engine/cli_page.rs`, `src/engine/shared_view.rs` | Document readiness, page operations and input dispatch |
+
+## Tests asserting this spec
+
+Existing tests cover parts of the current behavior, not the requirements above.
+
+- `browser-cli/tests/cli.rs` checks fake socket responses, session binding, command rejection and backend isolation. `src/commands.rs` tests selector wait completion over simulated CDP.
+- `browser/scripts/shared_tab_check.py` checks the installed CLI on a private browser seat. Extend this boundary for real DOM effects, event capture and tab isolation. Socket fixtures alone cannot prove them.
+
+### Baseline and acceptance fixtures
+
+VERIFIED on 2026-12-14: the installed CLI matched the release build in the
+`687e165` checkout. The private seat used the local release browser and system
+WPE WebKit. The running desktop executable differed, but contained the same
+2,923-byte page-operation script. These were isolated probes, not desktop tests.
+
+| Fixture | Survey result | Acceptance |
+| --- | --- | --- |
+| Save, disabled button and covered target, each with distinct output | VERIFIED: Save produced `save:Sample`; both blocked clicks reported success. The overlay received the covered click. | Save still works. Neither blocked click fires any handler or reports success. |
+| Two inputs with the same selector and one read-only input | VERIFIED: fill changed the first match and wrote to the read-only field. | Neither ambiguous nor read-only fill changes a value. |
+| Labeled input, textarea, select, checkbox, button and link | VERIFIED: compact snapshot found 2 of 6. Separate frame and open shadow root buttons were also absent. | Discover all six and both nested buttons. |
+| Two Edit rows; prepend a row | VERIFIED: the old positional selector changed from B to A. | The reference acts on B or fails as stale. |
+| Hidden node, delayed navigation and simulated CDP | VERIFIED: selector wait matched a hidden node. The new URL appeared with the old title. Chromium URL and load waits exited 0 without sending a CDP command after connecting. | Wait for the requested condition or return a nonzero error. |
+| 100 rows under `main > div > table > tbody`, each with an item cell and an ID-less Edit button cell | VERIFIED: 24,394 snapshot bytes, including 17,992 selector bytes. | Compare output bytes and commands per task while retaining all 100 row identities. Do not equate bytes with tokens. |
+| Page logs a unique error and throws on load; another tab logs a different marker | Not tested in the survey. | Query after load without replay. Verify event kinds, text, source when available and exclusion of the other marker. Repeat with a clean page and with capture unavailable. |
+
+## Known gaps (current cycle)
+
+- [ ] Agree on the browser's shared-tab error-console contract and prove it with the installed CLI. Start this dependency in parallel with P0; it need not wait for P3.
+- [ ] Turn the private-seat survey cases into regression tests alongside each change. Record wrong-target actions, false successes, controls found, output bytes and commands per workflow.
+
+## Out of scope
+
+- Replacing the Rust CLI or its browser integration. The changes retain explicit background tab selection and existing backend boundaries.
+- A desktop developer-tools interface. The CLI needs browser events, not a visible panel.
