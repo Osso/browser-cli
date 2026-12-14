@@ -114,15 +114,7 @@ impl CdpConnection {
         }
         let result = self.send("Runtime.evaluate", params).await?;
 
-        if let Some(details) = result.get("exceptionDetails") {
-            let message = details
-                .get("exception")
-                .and_then(|exception| exception.get("description"))
-                .and_then(|description| description.as_str())
-                .or_else(|| details.get("text").and_then(|text| text.as_str()))
-                .map_or_else(|| details.to_string(), str::to_string);
-            return Err(anyhow!("JavaScript exception: {message}"));
-        }
+        check_exception(&result)?;
 
         if let Some(value) = result.get("result").and_then(|r| r.get("value")) {
             Ok(value.clone())
@@ -136,6 +128,20 @@ impl CdpConnection {
             Ok(serde_json::json!(null))
         }
     }
+}
+
+pub(crate) fn check_exception(result: &serde_json::Value) -> Result<()> {
+    if let Some(details) = result.get("exceptionDetails") {
+        let message = details
+            .get("exception")
+            .and_then(|exception| exception.get("description"))
+            .and_then(|description| description.as_str())
+            .or_else(|| details.get("text").and_then(|text| text.as_str()))
+            .map_or_else(|| details.to_string(), str::to_string);
+        return Err(anyhow!("JavaScript exception: {message}"));
+    }
+
+    Ok(())
 }
 
 /// Resolves the first installed Chromium/Chrome to its absolute path.

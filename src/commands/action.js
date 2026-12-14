@@ -13,30 +13,15 @@
   const disabled = ':disabled, [aria-disabled="true" i], [inert]';
 
   function blocked(el, rect) {
-    if (
-      !el.checkVisibility({
-        opacityProperty: true,
-        visibilityProperty: true,
-      }) || !rect.width || !rect.height
-    ) {
-      return "not visible";
-    }
+    if (!controls.visible(el)) return "not visible";
     if (el.closest(disabled)) return "disabled";
     if (action === "click") {
-      const hit = document.elementFromPoint(
-        rect.x + rect.width / 2,
-        rect.y + rect.height / 2,
-      );
-      if (!hit || !el.contains(hit)) {
-        return "center covered or outside viewport";
-      }
-      if (hit.closest(disabled)) return "disabled";
-      return;
+      return rect ? undefined : "center covered or outside viewport";
     }
     if (el.matches("input[type=file i]") && action !== "type") return;
     if (action === "attach") return "not a file input";
-    const editable = el instanceof HTMLTextAreaElement ||
-      (el instanceof HTMLInputElement && textTypes.includes(el.type));
+    const editable = el.localName === "textarea" ||
+      (el.localName === "input" && textTypes.includes(el.type));
     if (!editable) return "not an editable text control";
     if (el.readOnly || el.matches('[aria-readonly="true" i]')) {
       return "read-only";
@@ -52,8 +37,8 @@
 
   function write(el) {
     el.focus({ preventScroll: true });
-    const matches = document.querySelectorAll(selector);
-    const rect = el.getBoundingClientRect();
+    const matches = controls.select(selector);
+    const rect = controls.bounds(el, false);
     if (
       matches.length !== 1 || matches[0] !== el || !stable(el, rect) ||
       blocked(el, rect)
@@ -68,12 +53,19 @@
   }
 
   return () => {
-    const matches = document.querySelectorAll(selector);
+    const matches = controls.select(selector);
     if (matches.length > 1) {
       throw new Error(`Ambiguous target: ${matches.length} matches`);
     }
     const el = matches[0];
-    const rect = el?.getBoundingClientRect();
+    if (el && action === "click") {
+      el.scrollIntoView({
+        behavior: "instant",
+        block: "nearest",
+        inline: "nearest",
+      });
+    }
+    const rect = el && controls.bounds(el, action === "click");
     const reason = el ? blocked(el, rect) : "not found";
     if (reason) {
       previous = undefined;
@@ -84,7 +76,7 @@
       return "not stable";
     }
     if (action === "click") return JSON.stringify(rect);
-    if (el.type === "file" && el instanceof HTMLInputElement) return el;
+    if (el.type === "file" && el.localName === "input") return el;
     return write(el);
   };
 });

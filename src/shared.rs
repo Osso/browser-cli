@@ -586,6 +586,8 @@ fn command_request(backend: SharedBackend, command: Command) -> Result<(&'static
         Command::Snapshot {
             interactive: true,
             compact: true,
+            scope: None,
+            diff: false,
             react: false,
             depth: None,
             filter: None,
@@ -807,6 +809,8 @@ mod tests {
             Command::Snapshot {
                 interactive: true,
                 compact: true,
+                scope: None,
+                diff: false,
                 react: false,
                 depth: None,
                 filter: None,

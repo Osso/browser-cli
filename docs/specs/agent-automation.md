@@ -53,6 +53,7 @@ Unchecked items are requirements, not available commands. Examples of new syntax
 | --- | --- | --- |
 | `browser-cli` | `src/main.rs`, `src/shared.rs` | Arguments, backend selection, shared-tab requests and results |
 | `browser-cli` | `src/commands.rs`, `src/snapshot.rs`, `src/cdp.rs`, `src/runtime.rs` | Chromium actions, inspection and runtime events |
+| `browser-cli` | `src/controls.rs`, `src/controls.js` | Chromium `snapshot -ic`, scoped differences and document-bound action references |
 | `browser-cli` | `src/wpe.rs` | Explicit WebDriver backend |
 | `browser` | `src/shared_tab.rs`, `src/browser/cli_target.rs` | Shared protocol, Agent tab selection and navigation |
 | `browser` | `src/engine/cli_page.rs`, `src/engine/shared_view.rs` | Document readiness, page operations and input dispatch |
@@ -61,6 +62,7 @@ Unchecked items are requirements, not available commands. Examples of new syntax
 
 Real-page tests run with `python3 -B tests/chromium_waits.py target/debug/browser-cli` and [Chromium action tests](chromium-actions.md). The wait fixture checks hidden, attached, disabled and delayed controls, rendered text, URL, load states and timeout failures. The daemon tests below require separate live proof.
 
+- `tests/chromium_controls.py` runs the six-control, nested frame, open shadow tree, repeated label, stale reference, scope, diff and 100-row cases in Chromium.
 - `browser-cli/tests/cli.rs` checks fake socket responses, session binding, command rejection and backend isolation. `src/commands.rs` tests selector wait completion over simulated CDP.
 - `browser/scripts/shared_tab_check.py` checks the installed CLI on a private browser seat. Extend this boundary for real DOM effects, event capture and tab isolation. Socket fixtures alone cannot prove them.
 

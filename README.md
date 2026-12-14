@@ -243,6 +243,12 @@ browser-cli --browser chromium screenshot path.jpg        # Save to path
 browser-cli --browser chromium screenshot --full path.jpg # Full page
 ```
 
+### Chromium interactive snapshots
+
+`snapshot -ic` lists visible controls, their names and relevant states. `--json` returns an array. Plain `snapshot` still prints the accessibility tree. Pass the `@…` reference from a compact snapshot to `click`, `fill`, `type` or `attach`. It identifies the original element, not its position. Take a new snapshot after navigation or replacement. Use a CSS selector or `role=button[name=Save]` to select by exact name instead. The role and name lookup uses DOM labels, not a complete accessibility tree.
+
+Use `snapshot -ic --scope '#form'` for a subtree. `snapshot -ic --diff` reports added (`+`), changed (`~`) and removed (`-`) controls since the last snapshot in that document and scope. Open shadow trees and same-origin frames are included; closed roots and cross-origin frames are not.
+
 ### Wait
 
 ```bash

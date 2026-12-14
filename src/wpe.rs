@@ -322,6 +322,8 @@ fn is_supported_interactive_snapshot(command: &Command) -> bool {
         command,
         Command::Snapshot {
             interactive: true,
+            scope: None,
+            diff: false,
             react: false,
             depth: None,
             filter: None,

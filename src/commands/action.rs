@@ -82,21 +82,11 @@ async fn poll(
     let factory = include_str!("action.js").trim_end().trim_end_matches(';');
     let args = json!([selector, action, text]);
     let expression = format!("({factory})(...{args})");
-    let probe = cdp
-        .send("Runtime.evaluate", json!({"expression": expression}))
-        .await?;
-    let id = probe["result"]["objectId"]
-        .as_str()
-        .context("Cannot prepare action")?;
+    let id = crate::controls::evaluate(cdp, &expression, false).await?;
     let params = json!({"objectId": id, "functionDeclaration": "function() { return this(); }"});
     loop {
         let reply = cdp.send("Runtime.callFunctionOn", params.clone()).await?;
-        if let Some(error) = reply.get("exceptionDetails") {
-            let reason = error["exception"]["description"]
-                .as_str()
-                .unwrap_or("Page action failed");
-            bail!("{reason}");
-        }
+        crate::cdp::check_exception(&reply)?;
         let result = &reply["result"];
         if result["subtype"] == "node" {
             return Ok(result["objectId"].clone());

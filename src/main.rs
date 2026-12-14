@@ -1,6 +1,7 @@
 mod broker;
 mod cdp;
 mod commands;
+mod controls;
 #[cfg(test)]
 mod fake_cdp;
 mod runtime;
@@ -157,6 +158,12 @@ enum Command {
         /// Remove structural elements without meaningful content
         #[arg(short, long)]
         compact: bool,
+        /// Limit -ic to one CSS selector or reference (Chromium)
+        #[arg(long, requires_all = ["interactive", "compact"], conflicts_with_all = ["react","depth","filter","full","mini"])]
+        scope: Option<String>,
+        /// Print changes since the last -ic snapshot in this document and scope
+        #[arg(long, requires_all = ["interactive", "compact"], conflicts_with_all = ["react","depth","filter","full","mini"])]
+        diff: bool,
         /// Use React fiber tree instead of ARIA tree
         #[arg(short, long)]
         react: bool,
@@ -411,6 +418,21 @@ async fn run_chromium_page_command(
     match command {
         Command::Tabs { action } => commands::cmd_tabs(browser, &action, json).await,
         Command::Snapshot {
+            interactive: true,
+            compact: true,
+            scope,
+            diff,
+            react: false,
+            depth: None,
+            filter: None,
+            full: false,
+            mini: false,
+        } => {
+            let mut cdp = cdp::connect_selected(browser).await?;
+            let rows = controls::snapshot(&mut cdp, scope.as_deref(), diff).await?;
+            controls::print(&rows, json)
+        }
+        Command::Snapshot {
             interactive,
             compact,
             react,
@@ -418,6 +440,7 @@ async fn run_chromium_page_command(
             filter,
             full,
             mini,
+            ..
         } => {
             let options = snapshot::SnapshotOptions {
                 interactive,
