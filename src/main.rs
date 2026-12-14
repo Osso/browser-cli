@@ -9,6 +9,7 @@ mod snapshot;
 #[cfg(test)]
 mod snapshot_tests;
 mod tab_target;
+mod wait;
 mod wpe;
 
 use anyhow::{Context, Result, bail};
@@ -146,17 +147,8 @@ enum Command {
         #[command(subcommand)]
         action: TabsCommand,
     },
-    /// Wait for element, time, or condition
-    Wait {
-        /// Selector or milliseconds
-        target: Option<String>,
-        /// Wait for URL pattern
-        #[arg(short, long)]
-        url: Option<String>,
-        /// Wait for load state
-        #[arg(short, long)]
-        load: Option<String>,
-    },
+    /// Wait for one condition or delay (WPE: selector or milliseconds only)
+    Wait(wait::WaitArgs),
     /// Get page accessibility/React tree snapshot
     Snapshot {
         /// Only include interactive elements
@@ -459,7 +451,7 @@ async fn run_basic_page_command(
         Command::Screenshot { path, full } => commands::cmd_screenshot(browser, &path, full).await,
         Command::Eval { script } => commands::cmd_eval(browser, &script, json).await,
         Command::Get { what } => commands::cmd_get(browser, &what, json).await,
-        Command::Wait { target, url, load } => commands::cmd_wait(browser, target, url, load).await,
+        Command::Wait(args) => commands::cmd_wait(browser, args).await,
         Command::EnpassFill { .. } => bail!("enpass-fill requires --browser browser"),
         Command::BrokerUnlock { .. } | Command::BrokerFill { .. } => {
             bail!("Broker commands must use the Chromium command dispatcher")

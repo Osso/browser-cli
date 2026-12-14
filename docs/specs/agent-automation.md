@@ -59,7 +59,7 @@ Unchecked items are requirements, not available commands. Examples of new syntax
 
 ## Tests asserting this spec
 
-Existing tests cover parts of the current behavior, not the requirements above.
+Real-page tests run with `python3 -B tests/chromium_waits.py target/debug/browser-cli` and [Chromium action tests](chromium-actions.md). The wait fixture checks hidden, attached, disabled and delayed controls, rendered text, URL, load states and timeout failures. The daemon tests below require separate live proof.
 
 - `browser-cli/tests/cli.rs` checks fake socket responses, session binding, command rejection and backend isolation. `src/commands.rs` tests selector wait completion over simulated CDP.
 - `browser/scripts/shared_tab_check.py` checks the installed CLI on a private browser seat. Extend this boundary for real DOM effects, event capture and tab isolation. Socket fixtures alone cannot prove them.

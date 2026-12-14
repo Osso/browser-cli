@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
-use tokio::time::{Duration, Instant, timeout};
+use tokio::time::{Duration, timeout};
 
 use crate::{Command, GetCommand, TabsCommand};
 
@@ -19,8 +19,6 @@ const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_SCREENSHOT_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const ENPASS_FILL_TIMEOUT: Duration = Duration::from_secs(70);
-const WAIT_SELECTOR_TIMEOUT: Duration = Duration::from_secs(30);
-const WAIT_POLL_INTERVAL: Duration = Duration::from_millis(200);
 const SCREENSHOT_JPEG_QUALITY: u8 = 15;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,11 +131,6 @@ struct TargetSelection {
     session: Option<String>,
 }
 
-enum WaitKind {
-    Millis(u64),
-    Selector(String),
-}
-
 pub async fn run(
     backend: SharedBackend,
     command: Command,
@@ -152,10 +145,7 @@ pub async fn run(
         Command::Screenshot { path, full } => {
             take_screenshot(backend, selection, &path, full).await
         }
-        Command::Wait { target, url, load } => {
-            let kind = parse_wait_kind(backend, target, url, load)?;
-            wait_command(backend, selection, kind).await
-        }
+        Command::Wait(args) => wait_command(backend, selection, args).await,
         command => run_page_command(backend, command, selection, json).await,
     }
 }
@@ -234,91 +224,36 @@ fn transcode_base64_png_to_jpeg(encoded: &str) -> Result<Vec<u8>> {
     Ok(jpeg)
 }
 
-struct PollTarget<'a> {
-    socket: &'a Path,
-    tab_id: u64,
-    instance: Option<&'a str>,
-}
-
-struct PollOptions {
-    limit: Duration,
-    interval: Duration,
-}
-
-fn parse_wait_kind(
-    backend: SharedBackend,
-    target: Option<String>,
-    url: Option<String>,
-    load: Option<String>,
-) -> Result<WaitKind> {
-    let flag = backend.flag_name();
-    if url.is_some() {
-        bail!("URL wait is not supported by --browser {flag}");
-    }
-    if load.is_some() {
-        bail!("Load state wait is not supported by --browser {flag}");
-    }
-    let Some(target) = target else {
-        bail!("wait requires milliseconds or a CSS selector for --browser {flag}");
-    };
-    if let Ok(ms) = target.parse::<u64>() {
-        return Ok(WaitKind::Millis(ms));
-    }
-    Ok(WaitKind::Selector(target))
-}
-
 async fn wait_command(
     backend: SharedBackend,
     selection: TargetSelection,
-    kind: WaitKind,
+    args: crate::wait::WaitArgs,
 ) -> Result<()> {
-    let selector = match kind {
-        WaitKind::Millis(ms) => {
-            tokio::time::sleep(Duration::from_millis(ms)).await;
-            println!("✓ Waited {ms}ms");
-            return Ok(());
-        }
-        WaitKind::Selector(selector) => selector,
-    };
-    let (tab_id, instance) = resolve_tab(backend, selection).await?;
-    let socket = socket_path(backend, std::env::var_os("XDG_RUNTIME_DIR"))?;
-    let poll_target = PollTarget {
-        socket: &socket,
-        tab_id,
-        instance: instance.as_deref(),
-    };
-    let options = PollOptions {
-        limit: WAIT_SELECTOR_TIMEOUT,
-        interval: WAIT_POLL_INTERVAL,
-    };
-    wait_for_selector(&poll_target, &selector, options).await?;
-    println!("✓ Element found");
-    Ok(())
-}
-
-async fn wait_for_selector(
-    target: &PollTarget<'_>,
-    selector: &str,
-    options: PollOptions,
-) -> Result<()> {
-    let deadline = Instant::now() + options.limit;
-    let request = Request {
-        tab: target.tab_id,
-        command: "count",
-        argument: selector,
-        instance: target.instance,
-    };
-    loop {
-        let result = send_with_limit(target.socket, &request, MAX_RESPONSE_BYTES).await?;
-        if parse_element_count(&result)? > 0 {
-            return Ok(());
-        }
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            bail!("Timed out waiting for selector: {selector}");
-        }
-        tokio::time::sleep(options.interval.min(remaining)).await;
+    if args.sleep_if_requested().await? {
+        return Ok(());
     }
+    let (tab, instance) = resolve_tab(backend, selection).await?;
+    let condition = args.condition();
+    let (command, argument) = if condition.kind == "attached" {
+        ("count", condition.target.to_owned())
+    } else {
+        ("wait_state", serde_json::to_string(&condition)?)
+    };
+    condition
+        .until(args.timeout_ms.unwrap_or(30_000), async || {
+            let result = send(backend, tab, command, &argument, instance.as_deref()).await?;
+            if command == "count" {
+                return Ok(parse_element_count(&result)? > 0);
+            }
+            match result.as_str() {
+                Some("true") => Ok(true),
+                Some("false") => Ok(false),
+                _ => bail!("Invalid browser wait result"),
+            }
+        })
+        .await?;
+    condition.report();
+    Ok(())
 }
 
 fn parse_element_count(result: &serde_json::Value) -> Result<u64> {
@@ -956,43 +891,5 @@ mod tests {
         assert_eq!(&jpeg[..2], &[0xFF, 0xD8]);
         let decoded = image::load_from_memory_with_format(&jpeg, ImageFormat::Jpeg).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (4, 3));
-    }
-
-    #[tokio::test]
-    async fn wait_for_selector_times_out_when_count_stays_zero() {
-        let (directory, socket) = temporary_socket();
-        let listener = UnixListener::bind(&socket).unwrap();
-        let server = tokio::spawn(async move {
-            while let Ok((mut stream, _)) = listener.accept().await {
-                let request = read_bounded_line(&mut stream, MAX_RESPONSE_BYTES)
-                    .await
-                    .unwrap();
-                let request: Value = serde_json::from_slice(&request).unwrap();
-                assert_eq!(request["command"], "count");
-                assert_eq!(request["argument"], "#missing");
-                stream
-                    .write_all(b"{\"ok\":true,\"result\":\"0\"}\n")
-                    .await
-                    .unwrap();
-            }
-        });
-        let target = PollTarget {
-            socket: &socket,
-            tab_id: 9,
-            instance: Some("inst-1"),
-        };
-        let error = wait_for_selector(
-            &target,
-            "#missing",
-            PollOptions {
-                limit: Duration::from_millis(60),
-                interval: Duration::from_millis(20),
-            },
-        )
-        .await
-        .unwrap_err();
-        assert!(error.to_string().contains("Timed out waiting for selector"));
-        server.abort();
-        std::fs::remove_dir_all(directory).unwrap();
     }
 }

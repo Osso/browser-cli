@@ -116,7 +116,7 @@ browser-cli --browser browser --tab 9 eval 'document.title'
 browser-cli --browser browser --tab 9 eval "performance.getEntriesByType('resource').map(r => [r.name, r.responseStatus, r.duration])"
 ```
 
-`--json tabs new [URL]` returns one object with a numeric `id`, `title`, `url`, `loaded`, and `instance`. Both `tabs new` and `open` add `https://` to a host without a scheme and accept explicit HTTP URLs. `--json get title` and `--json get url` return the same field objects as Chromium. Fill and type send `[selector,text]` as a JSON string and do not echo either value. `screenshot` requests a base64 PNG of the visible viewport, transcodes it to JPEG quality 15 to match Chromium output, and rejects `--full`. `wait <ms>` sleeps locally; `wait <selector>` polls `count` every 200 ms up to 30 seconds; `--url` and `--load` wait conditions return an error. `back`, `forward`, and `reload` map directly to the daemon's `back`, `forward`, and `reload` requests.
+`--json tabs new [URL]` returns one object with a numeric `id`, `title`, `url`, `loaded`, and `instance`. Both `tabs new` and `open` add `https://` to a host without a scheme and accept explicit HTTP URLs. `--json get title` and `--json get url` return the same field objects as Chromium. Fill and type send `[selector,text]` as a JSON string and do not echo either value. `screenshot` requests a base64 PNG of the visible viewport, transcodes it to JPEG quality 15 to match Chromium output, and rejects `--full`. `wait <ms>` sleeps locally; `wait <selector>` checks attachment, even for hidden elements. Other [wait conditions](#wait) require the daemon's `wait_state` command and fail on an older daemon. `back`, `forward`, and `reload` map directly to the daemon's `back`, `forward`, and `reload` requests.
 
 On `--browser browser`, `eval` runs JavaScript in a separate WebKit world on the selected Agent tab. It can read and modify the document but cannot see page-script globals. Results print as JSON; use `--json` for compact output. The page determines which resource timing details are available.
 
@@ -247,8 +247,15 @@ browser-cli --browser chromium screenshot --full path.jpg # Full page
 
 ```bash
 browser-cli --browser chromium wait 2000                  # Wait milliseconds
-browser-cli --browser chromium wait <selector>            # Wait for element
+browser-cli --browser chromium wait '#field'             # Attached, even if hidden
+browser-cli --browser chromium wait --visible '#field' --timeout-ms 3000
+browser-cli --browser chromium wait --ready '#save'
+browser-cli --browser chromium wait --text 'Order confirmed'
+browser-cli --browser chromium wait --url '/receipt'
+browser-cli --browser chromium wait --load complete
 ```
+
+Choose one condition. URL and rendered-text matches use literal substrings. `interactive` also accepts `complete`. `--ready` requires one visible, enabled target that receives a pointer at its center. The CLI checks every 200 ms and fails on timeout (30 s by default; WPE selector waits: 10 s). Set `--timeout-ms` on conditions, not sleeps. `open` requests navigation; use a page-specific condition to prove arrival before reading results.
 
 ### JavaScript
 

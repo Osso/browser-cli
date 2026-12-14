@@ -1,7 +1,6 @@
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use tokio::time::{Duration, Instant, sleep};
 
 use crate::{Command, GetCommand};
 
@@ -308,15 +307,9 @@ fn validate_command(command: &Command) -> Result<()> {
         | Command::Fill { .. }
         | Command::Press { .. }
         | Command::Get { .. } => Ok(()),
-        Command::Wait {
-            target: Some(_),
-            url: None,
-            load: None,
-        } => Ok(()),
+        Command::Wait(args) if args.target.is_some() => Ok(()),
         Command::Snapshot { .. } if is_supported_interactive_snapshot(command) => Ok(()),
-        Command::Wait { .. } => bail!(
-            "WPE supports only selector or millisecond waits; URL and load-state waits are unsupported"
-        ),
+        Command::Wait(_) => bail!("WPE supports only selector or millisecond waits"),
         Command::Snapshot { .. } => bail!(
             "WPE snapshot supports only 'snapshot --interactive'; output is an interactive DOM label list, not an accessibility tree"
         ),
@@ -379,10 +372,7 @@ async fn dispatch(
         Command::Fill { selector, text } => send_text(driver, &selector, &text, true).await,
         Command::Press { key } => press_key(driver, &key).await,
         Command::Get { what } => get(driver, what, json_output).await,
-        Command::Wait {
-            target: Some(target),
-            ..
-        } => wait(driver, &target).await,
+        Command::Wait(args) => wait(driver, args).await,
         Command::Snapshot { compact, .. } => snapshot(driver, compact).await,
         _ => bail!("This command is not supported for --browser wpe; no CDP fallback is available"),
     }
@@ -504,23 +494,28 @@ fn print_value(name: &str, value: Value, json_output: bool) {
     }
 }
 
-async fn wait(driver: &Driver, target: &str) -> Result<()> {
-    if let Ok(ms) = target.parse::<u64>() {
-        sleep(Duration::from_millis(ms)).await;
-        println!("✓ Waited {ms}ms");
+async fn wait(driver: &Driver, args: crate::wait::WaitArgs) -> Result<()> {
+    if args.sleep_if_requested().await? {
         return Ok(());
     }
-    let until = Instant::now() + Duration::from_secs(10);
-    loop {
-        match driver.element(target).await {
-            Ok(_) => {
-                println!("✓ Element found");
-                return Ok(());
+    let condition = args.condition();
+    condition
+        .until(args.timeout_ms.unwrap_or(10_000), async || {
+            match driver.element(condition.target).await {
+                Ok(_) => Ok(true),
+                Err(error)
+                    if error
+                        .to_string()
+                        .starts_with("WPE WebDriver no such element:") =>
+                {
+                    Ok(false)
+                }
+                Err(error) => Err(error),
             }
-            Err(_) if Instant::now() < until => sleep(Duration::from_millis(100)).await,
-            Err(error) => return Err(error).context("Timed out waiting for WPE selector"),
-        }
-    }
+        })
+        .await?;
+    condition.report();
+    Ok(())
 }
 
 async fn snapshot(driver: &Driver, compact: bool) -> Result<()> {

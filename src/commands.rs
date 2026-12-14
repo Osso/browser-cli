@@ -5,13 +5,21 @@ use crate::cdp::{self, BrowserConfig, CdpConnection};
 use crate::snapshot::{self, SnapshotOptions};
 use crate::tab_target::{MISSING_SELECTOR, SessionStore, TabSelector};
 
-const WAIT_SELECTOR_SCRIPT_TEMPLATE: &str = r#"new Promise((resolve, reject) => {
-    const check = () => {
-        if (document.querySelector(__SELECTOR__)) resolve(true);
-        else setTimeout(check, 100);
-    };
-    setTimeout(() => reject('Timeout'), 30000);
-    check();
+const CHECK_CONDITION: &str = r#"(async ({kind, target}) => {
+    if (kind === 'url') return location.href.includes(target);
+    if (kind === 'load') return document.readyState === 'complete' ||
+        (target === 'interactive' && document.readyState === 'interactive');
+    if (kind === 'text') return !!document.body?.innerText.includes(target);
+    const matches = document.querySelectorAll(target);
+    if (kind === 'attached') return matches.length > 0;
+    const visible = el => el.checkVisibility({opacityProperty: true, visibilityProperty: true}) &&
+        [...el.getClientRects()].some(r => r.width > 0 && r.height > 0);
+    if (kind === 'visible') return [...matches].some(visible);
+    if (matches.length > 1) throw new Error('Ambiguous ready target');
+    const el = matches[0];
+    if (!el || !visible(el) || el.closest(':disabled,[aria-disabled=true],[inert]')) return false;
+    const r = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
 })"#;
 
 /// Schemes whose URLs have no `//`, so `open` must not prefix them with `https://`.
@@ -40,10 +48,11 @@ pub fn open_target_url(input: &str) -> String {
 
 pub async fn cmd_open(config: &BrowserConfig, url: String, json: bool) -> Result<()> {
     let mut cdp = cdp::open_url(config, &open_target_url(&url)).await?;
-    tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
-
-    let title = cdp.eval("document.title").await?;
-    let final_url = cdp.eval("window.location.href").await?;
+    let document = cdp
+        .eval("({title:document.title, url:location.href})")
+        .await?;
+    let title = &document["title"];
+    let final_url = &document["url"];
 
     if json {
         println!(
@@ -365,39 +374,32 @@ async fn bind_session_tab(config: &BrowserConfig, idx: usize) -> Result<()> {
     Ok(())
 }
 
-pub async fn cmd_wait(
-    config: &BrowserConfig,
-    target: Option<String>,
-    url: Option<String>,
-    load: Option<String>,
-) -> Result<()> {
+pub async fn cmd_wait(config: &BrowserConfig, args: crate::wait::WaitArgs) -> Result<()> {
     let mut cdp = cdp::connect_selected(config).await?;
-
-    if let Some(ms) = target.as_ref().and_then(|s| s.parse::<u64>().ok()) {
-        tokio::time::sleep(tokio::time::Duration::from_millis(ms)).await;
-        println!("✓ Waited {}ms", ms);
+    if args.sleep_if_requested().await? {
         return Ok(());
     }
-    if let Some(selector) = target {
-        wait_for_selector(&mut cdp, &selector).await?;
-        println!("✓ Element found");
-        return Ok(());
-    }
-    if url.is_some() {
-        println!("URL wait not implemented");
-        return Ok(());
-    }
-    if load.is_some() {
-        println!("Load state wait not implemented");
-    }
+    let condition = args.condition();
+    wait_for_condition(&mut cdp, &condition, args.timeout_ms.unwrap_or(30_000)).await?;
+    condition.report();
     Ok(())
 }
 
-async fn wait_for_selector(cdp: &mut CdpConnection, selector: &str) -> Result<()> {
-    let quoted_selector = serde_json::to_string(selector)?;
-    let script = WAIT_SELECTOR_SCRIPT_TEMPLATE.replace("__SELECTOR__", &quoted_selector);
-    cdp.eval_await(&script).await?;
-    Ok(())
+async fn wait_for_condition(
+    cdp: &mut CdpConnection,
+    condition: &crate::wait::Condition<'_>,
+    limit_ms: u64,
+) -> Result<()> {
+    let argument = serde_json::to_string(condition)?;
+    let script = format!("{CHECK_CONDITION}({argument})");
+    condition
+        .until(limit_ms, async || {
+            cdp.eval_await(&script)
+                .await?
+                .as_bool()
+                .context("Invalid CDP wait result")
+        })
+        .await
 }
 
 #[cfg(test)]
@@ -468,7 +470,11 @@ mod tests {
         let mut cdp = CdpConnection::connect(&format!("ws://{address}"))
             .await
             .unwrap();
-        let wait = wait_for_selector(&mut cdp, "#delayed");
+        let condition = crate::wait::Condition {
+            kind: "attached",
+            target: "#delayed",
+        };
+        let wait = wait_for_condition(&mut cdp, &condition, 30000);
         tokio::pin!(wait);
         let pending_check = async {
             request_received.await.unwrap();

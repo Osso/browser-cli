@@ -1456,7 +1456,7 @@ fn agent_screenshot_transcodes_png_payload_to_valid_jpeg_file() {
 }
 
 #[test]
-fn agent_wait_polls_count_until_nonzero_sleeps_ms_and_rejects_other_conditions() {
+fn agent_wait_polls_count_until_nonzero_and_sleeps_ms() {
     let (runtime, listener) = agent_runtime("wait");
     let env = [("XDG_RUNTIME_DIR", runtime.to_str().unwrap())];
     let server = std::thread::spawn(move || {
@@ -1503,27 +1503,100 @@ fn agent_wait_polls_count_until_nonzero_sleeps_ms_and_rejects_other_conditions()
         "✓ Waited 20ms"
     );
 
-    for (args, expected_err) in [
-        (
-            vec!["--browser", "agent", "--tab", "9", "wait", "--url", "foo"],
-            "URL wait is not supported",
-        ),
-        (
-            vec!["--browser", "agent", "--tab", "9", "wait", "--load", "idle"],
-            "Load state wait is not supported",
-        ),
-        (
-            vec!["--browser", "agent", "--tab", "9", "wait"],
-            "wait requires milliseconds or a CSS selector",
-        ),
-    ] {
-        let out = browser_cli(&args, &env);
-        assert!(!out.status.success(), "{args:?} should fail");
-        let stderr = String::from_utf8(out.stderr).unwrap();
-        assert!(stderr.contains(expected_err), "{args:?}: {stderr}");
-    }
-
     server.join().unwrap();
+    std::fs::remove_dir_all(runtime).unwrap();
+}
+
+#[test]
+fn wait_conditions_require_one_valid_input() {
+    for args in [
+        vec!["wait"],
+        vec!["wait", "--load", "idle"],
+        vec!["wait", "--text", " "],
+        vec!["wait", "--url", "foo", "#x"],
+        vec!["wait", "--visible", "#x", "--ready", "#y"],
+        vec!["wait", "--text", "ok", "--timeout-ms", "0"],
+    ] {
+        let out = browser_cli(&args, &[]);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty());
+    }
+}
+
+#[test]
+fn browser_wait_checks_each_condition_on_the_selected_tab() {
+    let (runtime, listener) = browser_runtime("wait-conditions");
+    let cases = [
+        ("visible", "#form"),
+        ("ready", "#submit"),
+        ("text", "Your \"item\""),
+        ("url", "/done"),
+        ("load", "interactive"),
+    ];
+    let server = std::thread::spawn(move || {
+        for (kind, target) in cases {
+            let argument = format!(
+                r#"{{"kind":"{kind}","target":{}}}"#,
+                serde_json::json!(target)
+            );
+            let expected = serde_json::json!({"tab":7,"command":"wait_state","argument":argument});
+            if kind == "url" {
+                reply_text_to_browser_request(&listener, expected.clone(), "false");
+            }
+            reply_text_to_browser_request(&listener, expected, "true");
+        }
+    });
+    for (kind, target) in cases {
+        let out = browser_cli(
+            &[
+                "--browser",
+                "browser",
+                "--tab",
+                "7",
+                "wait",
+                &format!("--{kind}"),
+                target,
+                "--timeout-ms",
+                "1500",
+            ],
+            &[("XDG_RUNTIME_DIR", runtime.to_str().unwrap())],
+        );
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap().trim(),
+            format!("✓ Condition met: {kind}")
+        );
+    }
+    server.join().unwrap();
+    std::fs::remove_dir_all(runtime).unwrap();
+}
+
+#[test]
+fn agent_wait_deadline_includes_a_stalled_probe() {
+    let (runtime, listener) = agent_runtime("wait-deadline");
+    let env = [("XDG_RUNTIME_DIR", runtime.to_str().unwrap())];
+    let start = std::time::Instant::now();
+    let out = browser_cli(
+        &[
+            "--browser",
+            "agent",
+            "--tab",
+            "9",
+            "wait",
+            "#absent",
+            "--timeout-ms",
+            "100",
+        ],
+        &env,
+    );
+    assert!(!out.status.success());
+    assert!(start.elapsed() < std::time::Duration::from_secs(3));
+    assert!(out.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("Timed out after 100ms waiting for attached: #absent")
+    );
+    drop(listener);
     std::fs::remove_dir_all(runtime).unwrap();
 }
 

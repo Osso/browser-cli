@@ -12,7 +12,7 @@
 - [x] Reject `Runtime.evaluate` responses containing `exceptionDetails`, even without a top-level protocol error, before returning any value, description, or null.
 - [x] Report the exception object's description when available, otherwise the exception text.
 - [x] Preserve successful JSON values, description-only results, and undefined results represented as null. General `eval` does not await Promises and preserves Promise descriptions.
-- [x] Selector `wait` alone requests `awaitPromise: true`; complete only after resolution, and propagate rejection through the same exception handling as general `eval`. Do not report an element found before completion.
+- [x] Condition waits request `awaitPromise: true` for each probe. Accept only a resolved boolean, repeat false results until the deadline and propagate rejection through the same exception handling as general `eval`. Do not report an element found before completion.
 
 ## How it works
 
@@ -21,7 +21,7 @@
 ## Implementation inventory
 
 - `src/cdp.rs` — WebSocket transport, command-specific awaited evaluation, and shared runtime evaluation result handling.
-- `src/commands.rs::wait_for_selector` — selector-wait Promise evaluation.
+- `src/commands.rs::wait_for_condition` — selected-document checks. `src/wait.rs` owns condition parsing and the polling deadline.
 
 ## Tests asserting this spec
 
@@ -42,5 +42,5 @@ Boundary: loopback CDP transport and production selector-wait completion/error h
 
 ## Out of scope for CDP
 
-- General Promise awaiting, URL waiting, and load-state waiting.
+- General Promise awaiting outside browser automation commands.
 - Browser/account integration, JavaScript changes, and network behavior changes.
