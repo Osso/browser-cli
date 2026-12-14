@@ -26,6 +26,8 @@ document.querySelector('tbody').addEventListener('click', event => {{
 </script>""",
     "scope.html": """<!doctype html><title>Scoped controls</title>
 <button>Save draft</button>
+<label><input type="radio" checked>Courier</label>
+<div role="switch" tabindex="0" aria-checked="true" aria-label="Tracking">On</div>
 <section id="controls"><button id="save">Save</button><button>Preview</button></section>
 <output id="scope-result">Clicked: none</output>
 <script>
@@ -98,6 +100,11 @@ def check_dense(page):
 
 def check_scope(page):
     page.open("scope.html")
+    states = {
+        (row["role"], row["label"]): row.get("checked") for row in page.snapshot()
+    }
+    require(states.get(("radio", "Courier")) is True, states)
+    require(states.get(("switch", "Tracking")) is True, states)
     snapshot = (*SNAPSHOT, "--scope", "#controls")
     rows = page.array(*snapshot)
     buttons = {(row["role"], row["label"]): control_ref(row) for row in rows}

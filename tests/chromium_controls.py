@@ -27,6 +27,8 @@ CONTROLS_PAGE = """<!doctype html><title>Controls</title>
   <label><input type="checkbox" checked>Subscribe</label>
   <button type="button">Save</button><a href="#help">Help</a>
 </form>
+<label><input type="radio" checked>Courier</label>
+<div role="switch" tabindex="0" aria-checked="true" aria-label="Tracking">On</div>
 <div id="shadow"></div>
 <iframe title="Tools" srcdoc="<button>Frame action</button>
 <script>document.querySelector('button').onclick = () => parent.actions.push('frame');</script>"></iframe>
@@ -111,6 +113,9 @@ def check_controls(page):
     found = {label: control(rows, role, label) for label, role in CONTROLS.items()}
     assert found["Notes"]["readonly"] is True, found["Notes"]
     assert found["Country"]["disabled"] is True, found["Country"]
+    assert found["Country"]["selected"] == "Italy", found["Country"]
+    assert control(rows, "radio", "Courier")["checked"] is True
+    assert control(rows, "switch", "Tracking")["checked"] is True
     assert found["Subscribe"]["checked"] is True, found["Subscribe"]
     for label in ("Shadow action", "Frame action"):
         page.call("click", control(rows, "button", label)["ref"])
