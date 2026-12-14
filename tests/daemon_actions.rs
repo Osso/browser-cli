@@ -36,6 +36,10 @@ impl FakeDaemon {
     }
 
     async fn exchange(&self, args: &[&str], request: Value, response: Value) -> Output {
+        self.exchange_sequence(args, &[(request, response)]).await
+    }
+
+    async fn exchange_sequence(&self, args: &[&str], exchanges: &[(Value, Value)]) -> Output {
         let child = Command::new(env!("CARGO_BIN_EXE_browser-cli"))
             .args(["--browser", self.backend, "--tab", "9"])
             .args(args)
@@ -53,14 +57,24 @@ impl FakeDaemon {
         let output = child.wait_with_output();
         tokio::pin!(output);
         timeout(EXCHANGE_TIMEOUT, async {
+            for (request, response) in exchanges {
+                tokio::select! {
+                    biased;
+                    () = self.reply(request, response) => {},
+                    early = &mut output => panic!(
+                        "{} {args:?} exited before request {request}: {:?}",
+                        self.backend,
+                        early.unwrap()
+                    ),
+                }
+            }
             tokio::select! {
                 biased;
-                () = self.reply(&request, &response) => output.await.unwrap(),
-                early = &mut output => panic!(
-                    "{} {args:?} exited before the socket exchange: {:?}",
-                    self.backend,
-                    early.unwrap()
-                ),
+                incoming = self.listener.accept() => {
+                    drop(incoming.unwrap());
+                    panic!("{} {args:?} made an unexpected extra request", self.backend);
+                }
+                result = output => result.unwrap(),
             }
         })
         .await
@@ -170,17 +184,51 @@ async fn daemon_element_and_annotated_screenshots_keep_the_supplied_png() {
     }
 }
 
+fn capabilities_exchange(operations: &[&str]) -> (Value, Value) {
+    (
+        json!({"tab": 0, "command": "capabilities", "argument": ""}),
+        json!({"ok": true, "result": json!(operations).to_string()}),
+    )
+}
+
 #[tokio::test]
 async fn daemon_snapshot_decodes_scoped_diff_as_json() {
     let args = ["--json", "snapshot", "-ic", "--scope", "#a", "--diff"];
     let rows = json!([{"ref": "@a", "label": "Save", "role": "button"}]);
+    let request =
+        json!({"tab": 9, "command": "snapshot", "argument": {"scope": "#a", "diff": true}});
+    let response = json!({"ok": true, "result": rows.to_string()});
+    let exchanges = [
+        capabilities_exchange(&["snapshot", "snapshot_refs"]),
+        (request, response),
+    ];
     for (backend, socket_dir) in BACKENDS {
         let daemon = FakeDaemon::bind(backend, socket_dir);
-        let request =
-            json!({"tab": 9, "command": "snapshot", "argument": {"scope": "#a", "diff": true}});
-        let response = json!({"ok": true, "result": rows.to_string()});
-        let output = daemon.exchange(&args, request, response).await;
+        let output = daemon.exchange_sequence(&args, &exchanges).await;
         assert_eq!(parse_stdout_json(output), rows, "{backend} snapshot");
+    }
+}
+
+#[tokio::test]
+async fn daemon_scoped_snapshot_diff_and_find_require_snapshot_refs() {
+    let cases: &[&[&str]] = &[
+        &["snapshot", "-ic", "--scope", "#a"],
+        &["snapshot", "-ic", "--diff"],
+        &["find", "Save"],
+    ];
+    let exchanges = [capabilities_exchange(&["snapshot"])];
+    for (backend, socket_dir) in BACKENDS {
+        let daemon = FakeDaemon::bind(backend, socket_dir);
+        for args in cases {
+            let output = daemon.exchange_sequence(args, &exchanges).await;
+            assert!(!output.status.success(), "{backend} {args:?}: {output:?}");
+            assert!(output.stdout.is_empty(), "{backend} {args:?}: {output:?}");
+            let stderr = std::str::from_utf8(&output.stderr).unwrap();
+            assert!(
+                stderr.contains("snapshot_refs"),
+                "{backend} {args:?}: {stderr}"
+            );
+        }
     }
 }
 
