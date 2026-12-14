@@ -51,7 +51,7 @@ Unchecked items are requirements, not available commands. Examples of new syntax
 
 | Repository | Current entry points | Responsibility |
 | --- | --- | --- |
-| `browser-cli` | `src/main.rs`, `src/shared.rs` | Arguments, backend selection, shared-tab requests and results |
+| `browser-cli` | `src/main.rs`, `src/shared.rs`, `src/capabilities.rs` | Arguments, backend selection, daemon discovery, shared-tab requests and results |
 | `browser-cli` | `src/commands.rs`, `src/snapshot.rs`, `src/cdp.rs`, `src/runtime.rs` | Chromium actions, inspection and runtime events |
 | `browser-cli` | `src/controls.rs`, `src/controls.js` | Chromium `snapshot -ic`, scoped differences and document-bound action references |
 | `browser-cli` | `src/wpe.rs` | Explicit WebDriver backend |

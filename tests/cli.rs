@@ -31,6 +31,24 @@ fn browser_cli(args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
 }
 
 #[test]
+fn capabilities_for_explicit_drivers_need_no_port_or_selection() {
+    for backend in ["wpe", "chromium"] {
+        let out = browser_cli(&["--browser", backend, "--json", "capabilities"], &[]);
+        assert!(out.status.success(), "{out:?}");
+        let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(result["backend"], backend);
+        let commands = result["commands"].as_array().unwrap();
+        assert!(commands.contains(&serde_json::json!("click")));
+        for command in ["eval", "attach", "runtime exceptions", "find"] {
+            assert_eq!(
+                commands.contains(&serde_json::json!(command)),
+                backend == "chromium"
+            );
+        }
+    }
+}
+
+#[test]
 fn wpe_requires_an_explicit_driver_port() {
     let output = browser_cli(
         &[

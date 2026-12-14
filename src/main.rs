@@ -1,4 +1,5 @@
 mod broker;
+mod capabilities;
 mod cdp;
 mod commands;
 mod controls;
@@ -83,6 +84,8 @@ struct BrokerArgs {
 
 #[derive(Subcommand)]
 enum Command {
+    /// List the selected backend's operations, without selecting or creating a tab
+    Capabilities,
     /// Request approval to unlock a Secrets Broker scope
     BrokerUnlock {
         #[command(flatten)]
@@ -425,6 +428,9 @@ async fn main() -> Result<()> {
         Some(backend) => backend,
         None => read_browser_default()?,
     };
+    if matches!(cli.command, Command::Capabilities) {
+        return capabilities::print(backend, cli.json).await;
+    }
     if matches!(cli.command, Command::EnpassFill { .. })
         && !matches!(backend, BrowserKind::Browser | BrowserKind::Agent)
     {
@@ -523,7 +529,8 @@ async fn run_basic_page_command(
         Command::BrokerUnlock { .. } | Command::BrokerFill { .. } => {
             bail!("Broker commands must use the Chromium command dispatcher")
         }
-        Command::Tabs { .. }
+        Command::Capabilities
+        | Command::Tabs { .. }
         | Command::Snapshot(_)
         | Command::Find { .. }
         | Command::Runtime { .. } => {

@@ -79,6 +79,10 @@ browser-cli --browser wpe --port 4444 --session research close
 
 The named session is an independent persistent WebDriver session. A WPE session with multiple window handles requires an explicit `--tab <handle>`; browser-cli rejects a handle that does not belong to that named session. WPE supports navigation, URL/title/text, CSS click/fill/type, key press, selector or millisecond wait, interactive DOM labels, and close. The snapshot is **not** a full accessibility tree. Unsupported commands return an error and do not use CDP. See [the WPE contract](docs/specs/wpe-webdriver.md) and [operation details](docs/wiki/systems/wpe-webdriver.md), including simulated-driver coverage.
 
+## Backend capabilities
+
+`browser-cli --json capabilities` reports `backend` and `commands` without opening a tab. For `browser` and `agent`, this queries the running daemon. An older daemon without discovery returns an error. For `chromium` and `wpe` the list describes CLI driver support, not browser availability. A listed command can still require a selected tab, a configured client key, or permission.
+
 ## Shared browser daemon
 
 Use `--browser browser` or `--browser agent` to send commands over the current user's Unix socket. `--browser browser` connects to `$XDG_RUNTIME_DIR/browser/shared-tab.sock` (the full browser). `--browser agent` uses the same protocol on `$XDG_RUNTIME_DIR/browser-agent/shared-tab.sock` (the agent build, where every regular tab is a CLI target). Both backends require an absolute `XDG_RUNTIME_DIR` and never fall back to Chromium.

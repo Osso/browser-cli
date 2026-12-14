@@ -42,7 +42,7 @@ impl SharedBackend {
         }
     }
 
-    fn flag_name(self) -> &'static str {
+    pub(crate) fn flag_name(self) -> &'static str {
         match self {
             Self::Browser => "browser",
             Self::Agent => "agent",
@@ -124,6 +124,14 @@ async fn send(
         instance,
     };
     send_with_limit(&socket, &request, max_response_bytes).await
+}
+
+pub(crate) async fn capabilities(backend: SharedBackend) -> Result<Vec<String>> {
+    let payload = send(backend, 0, "capabilities", "", None)
+        .await
+        .with_context(|| format!("Cannot query {} daemon capabilities", backend.flag_name()))?;
+    let text = payload.as_str().context("Invalid capabilities response")?;
+    serde_json::from_str(text).context("Expected a JSON array of daemon operations")
 }
 
 struct TargetSelection {

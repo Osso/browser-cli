@@ -30,8 +30,8 @@ Semantic find ranks already minimized candidate rows for [P1 agent automation](a
 
 ## Known gaps (current cycle)
 
-- [ ] Run the ranker tests after the CLI integration compiles the module.
+- [ ] Verify the installed CLI on both daemon builds. `tests/chromium_find.py` exercises the live proxy with a synthetic private fixture and checks the returned reference and absence of page actions.
 
 ## Out of scope
 
-- Live browser and live proxy tests are outside this synthetic ranking change.
+- Testing with personal page content or real forms.
