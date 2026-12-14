@@ -44,34 +44,48 @@
     return native[el.localName];
   }
 
+  const fields =
+    "input,textarea,select,[contenteditable]:not([contenteditable=false i]),[role=textbox],[role=searchbox]";
+
+  // Labels and row descriptions can reach the ranker. Never use a field's
+  // contents as surrounding text, even when a label wraps the field.
+  function descriptionText(el, includeHidden = false) {
+    if (!el || el.closest(fields)) return "";
+    if (!includeHidden && !el.checkVisibility({ visibilityProperty: true })) {
+      return "";
+    }
+    if (!el.querySelector(fields)) {
+      return includeHidden ? el.textContent : el.innerText;
+    }
+    return Array.from(el.childNodes, (node) => {
+      if (node.nodeType === Node.TEXT_NODE) return node.data;
+      if (node.nodeType !== Node.ELEMENT_NODE) return "";
+      return descriptionText(node, includeHidden);
+    }).join(" ");
+  }
+
   function nameOf(el) {
     const refs = clean(el.getAttribute("aria-labelledby"));
     if (refs) {
       const root = el.getRootNode();
       const label = clean(
-        refs.split(" ").map((id) => root.getElementById(id)?.textContent).join(
-          " ",
-        ),
+        refs.split(" ").map((id) =>
+          descriptionText(root.getElementById(id), true)
+        ).join(" "),
       );
       if (label) return label;
     }
     const aria = clean(el.getAttribute("aria-label"));
     if (aria) return aria;
-    const labels = Array.from(el.labels || [], (label) => {
-      const copy = label.cloneNode(true);
-      for (const field of copy.querySelectorAll("textarea,select,input")) {
-        field.remove();
-      }
-      return copy.textContent;
-    });
+    const labels = Array.from(
+      el.labels || [],
+      (label) => descriptionText(label, true),
+    );
     const caption =
       el.matches("input[type=button],input[type=submit],input[type=reset]")
         ? el.value
         : "";
-    const text =
-      el.matches("input,textarea,select,[contenteditable=true],[role=textbox]")
-        ? ""
-        : el.innerText;
+    const text = descriptionText(el);
     return clean(labels.join(" ")) ||
       clean(caption || text || el.title || el.placeholder || el.name);
   }
@@ -140,7 +154,7 @@
     const row = el.closest("tr,li,[role=row],[role=listitem]");
     if (!row) return "";
     const cell = row.querySelector("th,td,[role=rowheader]");
-    return clean(cell?.innerText || row.innerText);
+    return clean(descriptionText(cell || row));
   }
 
   function describe({ el, role, parent }) {

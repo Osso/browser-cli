@@ -7,6 +7,7 @@ Semantic find ranks already minimized candidate rows for [P1 agent automation](a
 ### Data and results
 
 - [x] Send only the query and ordered candidate rows supplied by the caller. The caller must omit page references and selectors from those rows. An empty candidate list requires no credential read or request.
+- [ ] Keep field contents out of control labels and row context, including when a label or row contains an editor or select. Keep the selection in local snapshot state only. Verify this on each reference-capable backend.
 - [x] Return matching zero-based positions in model order. An empty result is valid. Reject the entire result if its JSON is malformed, if any position is not a nonnegative integer in bounds, or if any position occurs twice.
 - [x] Require one complete assistant result with no tool call. Do not offer tools, execute model output, or activate any page control.
 
@@ -26,6 +27,7 @@ Semantic find ranks already minimized candidate rows for [P1 agent automation](a
 
 ## Tests asserting this spec
 
+- `tests/chromium_controls.py` checks that control descriptions exclude synthetic field values while retaining the row identity and separate selection state. This check does not contact the proxy.
 - `src/find.rs` (`cargo test find::tests::`) — loopback fake HTTP fixtures with synthetic rows and credentials, plus XDG path and index validation tests.
 
 ## Known gaps (current cycle)

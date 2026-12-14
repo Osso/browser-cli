@@ -135,6 +135,25 @@ def check_controls(page):
     print("  found 6/6 labeled controls and 2/2 nested buttons")
 
 
+def check_descriptions(page):
+    page.open(
+        "descriptions.html",
+        """<!doctype html><ul><li>Item A
+        <div contenteditable=true aria-label="Notes">synthetic-edit</div>
+        <select aria-label="Option"><option>synthetic-choice</option></select>
+        <button>Save</button></li></ul>
+        <label id="code">Code <textarea>synthetic-body</textarea></label>
+        <input aria-labelledby="code">""",
+    )
+    rows = page.rows()
+    control(rows, "textbox", "Notes", "Item A")
+    control(rows, "textbox", "Code")
+    control(rows, "button", "Save", "Item A")
+    assert control(rows, "combobox", "Option")["selected"] == "synthetic-choice"
+    for row in rows:
+        assert "synthetic-" not in row["label"] + row.get("context", ""), row
+
+
 def table_page(items):
     rows = "".join(
         f"<tr><td>Item {item}</td><td><button>Edit</button></td></tr>" for item in items
@@ -234,7 +253,13 @@ def check_dense_table(page):
 if __name__ == "__main__":
     with private_chromium(sys.argv[1]) as fixture:
         page = Page(*fixture)
-        for check in (check_controls, check_prepend, check_stale, check_dense_table):
+        for check in (
+            check_controls,
+            check_descriptions,
+            check_prepend,
+            check_stale,
+            check_dense_table,
+        ):
             start = page.calls
             check(page)
             print(
