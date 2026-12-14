@@ -1,0 +1,202 @@
+use serde_json::{Value, json};
+use std::fs::{self, DirBuilder};
+use std::os::unix::fs::DirBuilderExt;
+use std::path::PathBuf;
+use std::process::{Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixListener;
+use tokio::process::Command;
+use tokio::time::timeout;
+
+const BACKENDS: [(&str, &str); 2] = [("browser", "browser"), ("agent", "browser-agent")];
+const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(8);
+static NEXT_RUNTIME_ID: AtomicUsize = AtomicUsize::new(0);
+
+struct FakeDaemon {
+    backend: &'static str,
+    runtime: PathBuf,
+    listener: UnixListener,
+}
+
+impl FakeDaemon {
+    fn bind(backend: &'static str, socket_dir: &str) -> Self {
+        let id = NEXT_RUNTIME_ID.fetch_add(1, Ordering::Relaxed);
+        let runtime = std::env::temp_dir().join(format!("bcli-{}-{id}", std::process::id()));
+        DirBuilder::new().mode(0o700).create(&runtime).unwrap();
+        let socket_dir = runtime.join(socket_dir);
+        fs::create_dir(&socket_dir).unwrap();
+        let listener = UnixListener::bind(socket_dir.join("shared-tab.sock")).unwrap();
+        Self {
+            backend,
+            runtime,
+            listener,
+        }
+    }
+
+    async fn exchange(&self, args: &[&str], request: Value, response: Value) -> Output {
+        let child = Command::new(env!("CARGO_BIN_EXE_browser-cli"))
+            .args(["--browser", self.backend, "--tab", "9"])
+            .args(args)
+            .env("HOME", &self.runtime)
+            .env("XDG_RUNTIME_DIR", &self.runtime)
+            .env_remove("BROWSER_CLI_BROWSER")
+            .env_remove("BROWSER_CLI_SESSION")
+            .env_remove("BROWSER_CLI_TAB")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let output = child.wait_with_output();
+        tokio::pin!(output);
+        timeout(EXCHANGE_TIMEOUT, async {
+            tokio::select! {
+                biased;
+                () = self.reply(&request, &response) => output.await.unwrap(),
+                early = &mut output => panic!(
+                    "{} {args:?} exited before the socket exchange: {:?}",
+                    self.backend,
+                    early.unwrap()
+                ),
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{} {args:?} socket exchange timed out", self.backend))
+    }
+
+    async fn reply(&self, expected: &Value, response: &Value) {
+        let (stream, _) = self.listener.accept().await.unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).await.unwrap();
+        assert!(
+            line.ends_with('\n'),
+            "unterminated daemon request: {line:?}"
+        );
+        let mut request: Value = serde_json::from_str(&line).unwrap();
+        let argument = request["argument"].as_str().expect("wire argument is text");
+        if expected["argument"].is_object() {
+            request["argument"] = serde_json::from_str(argument).expect("argument is JSON text");
+        }
+        assert_eq!(&request, expected, "{} daemon request", self.backend);
+        let response_line = format!("{response}\n");
+        reader
+            .get_mut()
+            .write_all(response_line.as_bytes())
+            .await
+            .unwrap();
+    }
+}
+
+impl Drop for FakeDaemon {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_dir_all(&self.runtime) {
+            eprintln!("Cannot remove {}: {error}", self.runtime.display());
+        }
+    }
+}
+
+fn parse_stdout_json(output: Output) -> Value {
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[tokio::test]
+async fn daemon_actions_forward_targets_and_print_text_results() {
+    let cases: &[(&[&str], &str, Value, &str)] = &[
+        (
+            &["select", "@e1", "val"],
+            "select",
+            json!({"target": "@e1", "value": "val"}),
+            "✓ Selected",
+        ),
+        (&["check", "@e1"], "check", json!("@e1"), "✓ Checked"),
+        (&["uncheck", "@e1"], "uncheck", json!("@e1"), "✓ Unchecked"),
+        (&["hover", "@e1"], "hover", json!("@e1"), "✓ Hovered"),
+        (
+            &["scroll", "down", "300"],
+            "scroll",
+            json!({"target": "", "x": 0, "y": 300}),
+            "✓ Scrolled",
+        ),
+        (&["close"], "close", json!(""), "✓ Closed"),
+        (&["tabs", "close"], "close", json!(""), "✓ Closed"),
+    ];
+    for (backend, socket_dir) in BACKENDS {
+        let daemon = FakeDaemon::bind(backend, socket_dir);
+        for (args, command, argument, result) in cases {
+            let request = json!({"tab": 9, "command": command, "argument": argument});
+            let response = json!({"ok": true, "result": result});
+            let output = daemon.exchange(args, request, response).await;
+            assert!(output.status.success(), "{backend} {args:?}: {output:?}");
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            assert_eq!(stdout.trim_end(), *result, "{backend} {args:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn daemon_snapshot_decodes_scoped_diff_as_json() {
+    let args = ["--json", "snapshot", "-ic", "--scope", "#a", "--diff"];
+    let rows = json!([{"ref": "@a", "label": "Save", "role": "button"}]);
+    for (backend, socket_dir) in BACKENDS {
+        let daemon = FakeDaemon::bind(backend, socket_dir);
+        let request =
+            json!({"tab": 9, "command": "snapshot", "argument": {"scope": "#a", "diff": true}});
+        let response = json!({"ok": true, "result": rows.to_string()});
+        let output = daemon.exchange(&args, request, response).await;
+        assert_eq!(parse_stdout_json(output), rows, "{backend} snapshot");
+    }
+}
+
+#[tokio::test]
+async fn daemon_capabilities_use_tab_zero_and_report_supported_commands() {
+    let args = ["--json", "capabilities"];
+    let advertised = json!([
+        "open",
+        "snapshot",
+        "click",
+        "wait_state",
+        "close",
+        "runtime_console"
+    ]);
+    for (backend, socket_dir) in BACKENDS {
+        let daemon = FakeDaemon::bind(backend, socket_dir);
+        let request = json!({"tab": 0, "command": "capabilities", "argument": ""});
+        let response = json!({"ok": true, "result": advertised.to_string()});
+        let output = daemon.exchange(&args, request, response).await;
+        let capabilities = parse_stdout_json(output);
+        assert_eq!(capabilities["backend"], backend);
+        let commands = capabilities["commands"].as_array().unwrap();
+        assert!(commands.contains(&json!("click")), "{capabilities}");
+        assert!(!commands.contains(&json!("attach")), "{capabilities}");
+    }
+}
+
+#[tokio::test]
+async fn daemon_click_reports_known_cause_without_exposing_unknown_errors() {
+    const SENSITIVE_ERROR: &str = "arbitrary private page text: fictional-secret-372";
+    let args = ["click", "@e1"];
+    for (backend, socket_dir) in BACKENDS {
+        let daemon = FakeDaemon::bind(backend, socket_dir);
+        for (error, message) in [
+            ("obstructed", "obstructed"),
+            (SENSITIVE_ERROR, "Browser command failed"),
+        ] {
+            let request = json!({"tab": 9, "command": "click", "argument": "@e1"});
+            let response = json!({"ok": false, "error": error});
+            let output = daemon.exchange(&args, request, response).await;
+            assert!(!output.status.success(), "{backend} {output:?}");
+            assert!(output.stdout.is_empty(), "{backend} {output:?}");
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert!(stderr.contains(message), "{backend}: {stderr}");
+            assert!(
+                !stderr.contains("fictional-secret-372"),
+                "{backend}: {stderr}"
+            );
+        }
+    }
+}
