@@ -100,9 +100,12 @@ def exercise(command, env, root):
         "",
         "",
     ]
+    # A real pointer click focuses this private document. A page-world override
+    # of the focus method would not run in the isolated controls world.
+    call("click", "#save")
+    assert evaluate("events.splice(0)") == [["save", True, ""]]
     evaluate(
-        # Inactive documents set activeElement without firing focus events.
-        "document.querySelector('#name').focus=function(){this.replaceWith(this.cloneNode())};true"
+        "document.querySelector('#name').onfocus=function(){this.replaceWith(this.cloneNode())};true"
     )
     call("fill", "#name", "wrong", error="Target changed")
     assert evaluate("[document.querySelector('#name').value, events]") == ["", []]

@@ -261,7 +261,7 @@ browser-cli --browser chromium wait --url '/receipt'
 browser-cli --browser chromium wait --load complete
 ```
 
-Choose one condition. URL and rendered-text matches use literal substrings. `interactive` also accepts `complete`. `--ready` requires one visible, enabled target that receives a pointer at its center. The CLI checks every 200 ms and fails on timeout (30 s by default; WPE selector waits: 10 s). Set `--timeout-ms` on conditions, not sleeps. `open` requests navigation; use a page-specific condition to prove arrival before reading results.
+Choose one condition. URL and rendered-text matches use literal substrings. `interactive` also accepts `complete`. `--ready` requires one visible, stable, enabled target that receives a pointer at its center. The CLI checks every 200 ms and fails on timeout (30 s by default; WPE selector waits: 10 s). Set `--timeout-ms` on conditions, not sleeps. `open` requests navigation; use a page-specific condition to prove arrival before reading results.
 
 ### JavaScript
 

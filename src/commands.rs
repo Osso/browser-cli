@@ -17,9 +17,15 @@ const CHECK_CONDITION: &str = r#"(async ({kind, target}) => {
     if (kind === 'visible') return [...matches].some(visible);
     if (matches.length > 1) throw new Error('Ambiguous ready target');
     const el = matches[0];
-    if (!el || !visible(el) || el.closest(':disabled,[aria-disabled=true],[inert]')) return false;
-    const r = el.getBoundingClientRect();
-    return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    if (!el || !visible(el)) return false;
+    const previous = el.getBoundingClientRect();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    const current = document.querySelectorAll(target);
+    if (current.length !== 1 || current[0] !== el || !visible(el)) return false;
+    const rect = el.getBoundingClientRect();
+    if (['x','y','width','height'].some(k => rect[k] !== previous[k])) return false;
+    const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    return !!hit && el.contains(hit) && !hit.closest(':disabled,[aria-disabled=true i],[inert]');
 })"#;
 
 /// Schemes whose URLs have no `//`, so `open` must not prefix them with `https://`.

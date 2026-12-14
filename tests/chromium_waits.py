@@ -34,7 +34,15 @@ def exercise(command, env, root):
     call("eval", "submit.hidden = false; submit.disabled = true")
     call("wait", "--visible", "#submit", "--timeout-ms", "1000")
     call("wait", "--ready", "#submit", "--timeout-ms", "150", error="Timed out")
-    call("eval", "setTimeout(()=> {submit.disabled=false; location.hash='next'}, 400)")
+    call(
+        "eval",
+        "submit.disabled=false; submit.animate([{transform:'translateX(0)'},{transform:'translateX(100px)'}], {duration:1000, iterations:Infinity});true",
+    )
+    call("wait", "--ready", "#submit", "--timeout-ms", "350", error="Timed out")
+    call(
+        "eval",
+        "setTimeout(()=> {submit.getAnimations().forEach(a=>a.cancel()); location.hash='next'}, 400)",
+    )
     call("wait", "--ready", "#submit", "--timeout-ms", "2500")
     call("wait", "--text", "Save", "--timeout-ms", "1000")
     call("wait", "--url", "#next", "--timeout-ms", "1000")

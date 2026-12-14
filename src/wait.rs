@@ -21,7 +21,7 @@ pub struct WaitArgs {
     /// At least one visible element matches this CSS selector
     #[arg(long, value_parser = nonempty)]
     visible: Option<String>,
-    /// One visible, enabled, unobstructed element matches this CSS selector
+    /// One visible, stable, enabled, unobstructed element matches this CSS selector
     #[arg(long, value_parser = nonempty)]
     ready: Option<String>,
     /// Deadline for a condition in milliseconds (default 30000; WPE 10000)
