@@ -2,12 +2,11 @@
 
 import subprocess
 import sys
-from urllib.parse import quote
 
 from chromium_actions import private_chromium
 
 
-def exercise(command, env, _root):
+def exercise(command, env, root):
     def call(*args, error=None):
         result = subprocess.run(
             [*command, *args], env=env, capture_output=True, text=True, timeout=6
@@ -20,8 +19,9 @@ def exercise(command, env, _root):
             assert result.returncode == 0, result
         return result.stdout
 
-    page = '<title>Waiting</title><button hidden id="submit">Save</button>'
-    call("open", "data:text/html," + quote(page))
+    page = root / "wait.html"
+    page.write_text('<title>Waiting</title><button hidden id="submit">Save</button>')
+    call("open", page.as_uri())
     call("wait", "#submit", "--timeout-ms", "2500")
     call("wait", "--load", "interactive")
     call("wait", "--load", "complete")
