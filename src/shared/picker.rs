@@ -47,18 +47,7 @@ pub(super) async fn attach(
         files.is_empty(),
         "Daemon uploads use the browser file picker; do not supply paths"
     );
-    let (tab, binding) = resolve_tab(backend, selection).await?;
-    let instance = match binding {
-        Some(instance) => instance,
-        None => {
-            request_tabs(backend)
-                .await?
-                .into_iter()
-                .find(|row| row.id == tab)
-                .context("Selected tab is not available")?
-                .instance
-        }
-    };
+    let (tab, instance) = resolve_picker_tab(backend, selection).await?;
     let socket = socket_path(backend, std::env::var_os("XDG_RUNTIME_DIR"))?;
     let mut stream = UnixStream::connect(socket)
         .await
@@ -77,6 +66,34 @@ pub(super) async fn attach(
     .await
     .context("File picker timed out")??;
     let grants = Grants::parse(&result)?;
+    apply_grants(&mut stream, pick, target, grants).await
+}
+
+async fn resolve_picker_tab(
+    backend: SharedBackend,
+    selection: TargetSelection,
+) -> Result<(u64, String)> {
+    let (tab, binding) = resolve_tab(backend, selection).await?;
+    let instance = match binding {
+        Some(instance) => instance,
+        None => {
+            request_tabs(backend)
+                .await?
+                .into_iter()
+                .find(|row| row.id == tab)
+                .context("Selected tab is not available")?
+                .instance
+        }
+    };
+    Ok((tab, instance))
+}
+
+async fn apply_grants(
+    stream: &mut UnixStream,
+    pick: Request<'_>,
+    target: &str,
+    grants: Grants,
+) -> Result<()> {
     let argument = json!({"target":target,"files":grants.files}).to_string();
     let apply = Request {
         command: "attach",
@@ -84,10 +101,12 @@ pub(super) async fn attach(
         ..pick
     };
     let deadline = Duration::from_millis(grants.expires_in_ms);
-    let result = timeout(deadline, exchange(&mut stream, &apply, MAX_RESPONSE_BYTES))
+    let result = timeout(deadline, exchange(stream, &apply, MAX_RESPONSE_BYTES))
         .await
         .context("Attachment confirmation timed out; check the selected field before retrying")??;
     ensure!(result == "ok", "Browser did not confirm attachment");
-    println!("✓ Attached {} file(s)", grants.files.len());
+    let count = grants.files.len();
+    let noun = if count == 1 { "file" } else { "files" };
+    println!("✓ Attached {count} {noun}");
     Ok(())
 }
