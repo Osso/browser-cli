@@ -251,6 +251,7 @@ def serve_pages(tls):
     pages = {
         **daemon_controls.PAGES,
         "native.html": NATIVE_PAGE,
+        "captures.html": NATIVE_PAGE,
         "network-clean.html": '<!doctype html><title>Clean</title><p id="network-clean">Clean</p>',
         "failures.html": f"""<!doctype html><title>Failure fixture</title>
         <input type=file id=upload><script>
@@ -308,6 +309,8 @@ def serve_pages(tls):
 
     with TemporaryDirectory(prefix="browser-daemon-page-") as directory:
         for name, html in pages.items():
+            if name.endswith(".html"):
+                html += f'<span hidden id="arrived-{Path(name).stem}"></span>'
             (Path(directory) / name).write_text(html, encoding="utf-8")
         factory = partial(Handler, directory=directory)
         with ThreadingHTTPServer(("127.0.0.1", 0), factory) as server:
@@ -385,13 +388,11 @@ class Page:
         else:
             self.call(*args)
 
-    def open(self, name, *, complete=True):
+    def open(self, name):
         url = f"{self.origin}/{name}"
         self.open_attempted = True
         self.call("open", url)
-        self.wait("--url", url)
-        if complete:
-            self.wait("--load", "complete")
+        self.wait(f"#arrived-{Path(name).stem}", timeout_ms=8000)
         require(self.call("get", "url") == url, f"Wrong document: expected {url}")
         return url
 
@@ -600,9 +601,11 @@ def check_blocked(page):
 
 
 def check_waits(page, pending, release):
-    page.open("waits.html", complete=False)
     try:
+        url = page.open("waits.html")
         require(pending.wait(3), "The document did not request the held image")
+        page.wait("--url", url)
+        page.wait("--load", "interactive")
         page.wait("--text", "Wait screen arrived")
         page.wait("--load", "complete", timeout_ms=350, expires=True)
     finally:

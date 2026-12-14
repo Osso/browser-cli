@@ -153,7 +153,7 @@ def pixel(rows, x, y):
 def check_screenshots(page):
     from daemon_page import control, require
 
-    page.open("native.html")
+    page.open("captures.html")
     ref = control(page.snapshot(), "Capture target", "button")["ref"]
     viewport = tuple(map(int, page.call("get", "text", "#viewport").split("x")))
     with TemporaryDirectory(prefix="browser-daemon-native-") as tmp:
