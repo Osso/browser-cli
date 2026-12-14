@@ -9,6 +9,7 @@ from threading import Thread
 from urllib.parse import urlsplit
 
 from chromium_controls import Page, private_chromium
+from tls_fixture import untrusted_origin
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -64,7 +65,7 @@ def start_requests(page, *paths):
     )
 
 
-def check_live_failures(page, base):
+def check_live_failures(page, base, tls):
     open_http(page, base + "/previous")
     assert (
         page.eval(
@@ -87,6 +88,7 @@ def check_live_failures(page, base):
         page,
         "/unavailable?private-query=value#private-fragment",
         "/disconnect?private-query=value#private-fragment",
+        tls + "/cert?private-query=value#private-fragment",
     )
     # Hidden tabs can suspend timers. Issue the other tab's requests explicitly
     # while capture is running, and verify responses, not resource timing hints.
@@ -113,13 +115,18 @@ def check_live_failures(page, base):
     } == {
         (base + "/unavailable", "GET", 503, None),
         (base + "/disconnect", "GET", None, "network"),
+        (tls + "/cert", "GET", None, "tls"),
     }, rows
     assert page.eval("[location.href, performance.timeOrigin]") == document
     print(
-        "PASS: live HTTP 503 and connection failure, sanitized and isolated to the selected document"
+        "PASS: live HTTP 503, connection and TLS failures, sanitized and isolated to the selected document"
     )
 
 
 if __name__ == "__main__":
-    with loopback_fixture() as base, private_chromium(sys.argv[1]) as fixture:
-        check_live_failures(Page(*fixture), base)
+    with (
+        loopback_fixture() as base,
+        untrusted_origin() as tls,
+        private_chromium(sys.argv[1]) as fixture,
+    ):
+        check_live_failures(Page(*fixture), base, tls)

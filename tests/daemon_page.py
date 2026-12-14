@@ -26,6 +26,7 @@ from threading import Event, Thread
 from uuid import uuid4
 
 import daemon_controls
+from tls_fixture import untrusted_origin
 
 SOCKETS = {
     "browser": "browser/shared-tab.sock",
@@ -243,16 +244,18 @@ throw new Error('fixture-exception-{name}');
 
 
 @contextmanager
-def serve_pages():
+def serve_pages(tls):
     from daemon_native import NATIVE_PAGE
 
     pages = {
         **daemon_controls.PAGES,
         "native.html": NATIVE_PAGE,
         "network-clean.html": '<!doctype html><title>Clean</title><p id="network-clean">Clean</p>',
-        "failures.html": """<!doctype html><title>Failure fixture</title>
+        "failures.html": f"""<!doctype html><title>Failure fixture</title>
         <input type=file id=upload><script>
-        Promise.allSettled([fetch('/unavailable?private-query#fragment'),
+        Promise.allSettled([fetch('{tls}/cert?private-query#fragment'),"""
+        + """
+                            fetch('/unavailable?private-query#fragment'),
                             fetch('/disconnect?private-query#fragment')]).then(() => {
             document.body.insertAdjacentHTML('beforeend','<p id="finished">Finished</p>');
         });</script>""",
@@ -622,7 +625,7 @@ def record_case(failures, name, action, *args):
         print(f"PASS {name}", flush=True)
 
 
-def check_diagnostics(page, other, backend):
+def check_diagnostics(page, other, backend, tls):
     capabilities = json.loads(page.call("--json", "capabilities"))
     require(capabilities["backend"] == backend, capabilities)
     commands = capabilities["commands"]
@@ -640,6 +643,7 @@ def check_diagnostics(page, other, backend):
         == {
             (page.origin + "/unavailable", "GET", 503, None),
             (page.origin + "/disconnect", "GET", None, "network"),
+            (tls + "/cert", "GET", None, "tls"),
         },
         rows,
     )
@@ -660,13 +664,18 @@ def check_diagnostics(page, other, backend):
     page.call("open", page.origin + "/network-clean.html")
     page.wait("#network-clean", timeout_ms=8000)
     require(not page.array("failed-requests"), "Previous-document failure leak")
-    print("  HTTP 503, disconnect, sanitized URLs, clean second tab and navigation")
+    print(
+        "  HTTP 503, disconnect, TLS, sanitized URLs, clean second tab and navigation"
+    )
 
 
 def exercise(binary, backend, env, socket, failures, args):
     from daemon_native import check_native, check_screenshots
 
-    with serve_pages() as (origin, requests, pending, release):
+    with (
+        untrusted_origin() as tls,
+        serve_pages(tls) as (origin, requests, pending, release),
+    ):
         primary, second = (Page(binary, backend, env, socket, origin) for _ in range(2))
         try:
             record_case(
@@ -676,6 +685,7 @@ def exercise(binary, backend, env, socket, failures, args):
                 primary,
                 second,
                 backend,
+                tls,
             )
             if args.diagnostics_only:
                 return

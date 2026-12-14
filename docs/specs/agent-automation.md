@@ -65,7 +65,7 @@ Unchecked items still need acceptance evidence on one or more backends. Use `bro
 Real-page tests run with `python3 -B tests/chromium_waits.py target/debug/browser-cli` and [Chromium action tests](chromium-actions.md). The wait fixture checks hidden, attached, disabled and delayed controls, rendered text, URL, load states and timeout failures. The daemon tests below require separate live proof.
 
 - `tests/daemon_picker.rs` checks connection identity, grant consumption, the confirmed file count without grant IDs, and errors with synthetic grants only.
-- `src/failures.rs` tests failure validation and sanitization; `tests/chromium_failures.py` checks a live HTTP 503, disconnection and tab/document isolation.
+- `src/failures.rs` tests failure validation and sanitization; `tests/chromium_failures.py` and `tests/daemon_page.py` check a live HTTP 503, disconnection, TLS failure and tab/document isolation. `tests/tls_fixture.py` uses OpenSSL to create a temporary untrusted loopback certificate. It never changes the trust store.
 - `tests/chromium_screenshots.py` checks output pixels, dimensions and annotation isolation. `src/screenshot.rs` tests JPEG quality, PNG bytes and failed writes on malformed inputs.
 - `tests/chromium_navigation.py` checks that delayed navigation returns a matching title and URL on both new and existing tabs. Connection failures must exit nonzero, never report an initial `about:blank` or a Chromium error page as success.
 - `tests/chromium_interactions.py` checks actual selection, checkbox values, event counts, hovered control and two-axis scrolling. `tests/daemon_actions.rs` checks daemon requests and errors.
@@ -77,7 +77,7 @@ Real-page tests run with `python3 -B tests/chromium_waits.py target/debug/browse
 
 VERIFIED on 2026-12-14: the installed CLI from `b935c58` and private Chromium on both hosts discovered 6/6 labeled controls and 2/2 nested buttons. The original B reference still selected B after insertion. The 100-row check retained 100 distinct identities in 3,865 bytes on both runs. It used two commands before the effect check. Byte counts vary with reference length. `tests/chromium_find.py` ranked the synthetic Delivery destination first on both hosts and did not activate a control.
 
-VERIFIED on agent-server with the installed Agent executable (SHA-256 prefix `9dd5af43`): `--diagnostics-only` distinguished an HTTP 503 from a dropped connection, stripped private URL components and checked tab and document isolation. Unavailable console, exception and file-picker operations failed explicitly. This does not prove event capture or desktop file selection.
+VERIFIED on aso and agent-server with the installed Browser and Agent executables (SHA-256 prefixes `b299d91d` and `9dd5af43`): `--diagnostics-only` distinguished an HTTP 503 from a dropped connection, stripped private URL components and checked tab and document isolation. Unavailable console, exception and file-picker operations failed explicitly. This does not prove event capture or desktop file selection.
 
 ### Baseline and acceptance fixtures
 
