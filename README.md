@@ -285,7 +285,7 @@ Use `select '#country' it-IT` for an exact option value, `check '#notify'` or `u
 
 ### Semantic search
 
-`browser-cli --session research find "Shipping address"` ranks controls without clicking. It requires a reference-capable snapshot and a CLIProxyAPI client key in `$XDG_CONFIG_HOME/browser-cli/proxy.key` (default `~/.config/browser-cli/proxy.key`). The [search client](docs/specs/semantic-find.md) sends the query and control descriptions, including row context, to `proxy/explore`. An external model may receive this text. Use only on pages whose descriptions may be shared. The CLI validates the returned positions and prints matching local rows. `--json` returns an array.
+`browser-cli --session research find "Shipping address"` ranks controls without clicking. It requires a reference-capable snapshot and a CLIProxyAPI client key in `$XDG_CONFIG_HOME/browser-cli/proxy.key` (default `~/.config/browser-cli/proxy.key`). The [search client](docs/specs/semantic-find.md) sends the query and control descriptions, including row context, to `proxy/explore`. An external model may receive this text; it is not sanitized free text. Chromium excludes nested field contents when deriving labels and row context, but descriptions can still contain private data. Selection state stays in local rows and can appear in results; it is not a separate proxy-bound field. This exclusion has not been verified on the daemons. Use only on pages whose descriptions may be shared. The CLI validates the returned positions and prints matching local rows. `--json` returns an array.
 
 ### Wait
 

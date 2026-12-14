@@ -1,6 +1,6 @@
 # Semantic find
 
-Semantic find ranks already minimized candidate rows for [P1 agent automation](agent-automation.md#p1--find-and-reuse-the-right-control). The ranker is in `src/find.rs`. `src/controls.rs` maps validated positions back to the original rows. The selected browser provides the same controls as `snapshot -ic`. `find` sends the query, roles, labels and short row or frame context to the configured proxy. Descriptions can contain private text. It does not send the DOM, field values, URLs, selectors, reference IDs or screenshots as additional fields.
+Semantic find ranks already minimized candidate rows for [P1 agent automation](agent-automation.md#p1--find-and-reuse-the-right-control). The ranker is in `src/find.rs`. `src/controls.rs` maps validated positions back to the original rows. The selected browser provides the same controls as `snapshot -ic`. `find` sends the query, roles, labels and short row or frame context to the configured proxy. Descriptions and the query can contain private text; they are not sanitized free text. It does not send the DOM, field values, URLs, selectors, reference IDs or screenshots as additional fields. Chromium excludes nested field contents when it derives labels and row context, but other description text can still contain private data. Selection state remains in the local rows and can appear in results; it is not a separate proxy-bound field.
 
 ## What it must do
 
@@ -27,7 +27,7 @@ Semantic find ranks already minimized candidate rows for [P1 agent automation](a
 
 ## Tests asserting this spec
 
-- `tests/chromium_controls.py` checks that control descriptions exclude synthetic field values while retaining the row identity and separate selection state. This check does not contact the proxy.
+- `tests/chromium_controls.py` checks that Chromium control descriptions exclude synthetic nested field contents while retaining the row identity and separate selection state. This check does not contact the proxy or establish daemon behavior.
 - `src/find.rs` (`cargo test find::tests::`) — loopback fake HTTP fixtures with synthetic rows and credentials, plus XDG path and index validation tests.
 
 ## Known gaps (current cycle)
