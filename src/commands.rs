@@ -64,24 +64,8 @@ pub async fn cmd_simple_page(config: &BrowserConfig, method: &str, label: &str) 
     Ok(())
 }
 
-pub async fn cmd_click(config: &BrowserConfig, selector: &str) -> Result<()> {
-    let mut cdp = cdp::connect_selected(config).await?;
-    let script = format!(
-        r#"(() => {{
-            const el = document.querySelector({});
-            if (!el) throw new Error('Element not found');
-            const rect = el.getBoundingClientRect();
-            return {{ x: rect.x, y: rect.y, width: rect.width, height: rect.height }};
-        }})()"#,
-        serde_json::to_string(selector)?
-    );
-    let point = click_point(&cdp.eval(&script).await?)?;
-    for (_, params) in mouse_click_events(point) {
-        cdp.send("Input.dispatchMouseEvent", params).await?;
-    }
-    println!("✓ Clicked");
-    Ok(())
-}
+mod action;
+pub use action::{cmd_attach, cmd_click, cmd_fill, cmd_type};
 
 fn click_point(rect: &serde_json::Value) -> Result<(f64, f64)> {
     let value = |name| {
@@ -113,99 +97,6 @@ fn mouse_click_events(point: (f64, f64)) -> Vec<(&'static str, serde_json::Value
     ]
 }
 
-async fn set_input_value(
-    config: &BrowserConfig,
-    selector: &str,
-    text: &str,
-    append: bool,
-) -> Result<()> {
-    let mut cdp = cdp::connect_selected(config).await?;
-    if !append && is_file_input(&mut cdp, selector).await? {
-        set_file_input_files(&mut cdp, selector, &[text.to_string()]).await?;
-        return Ok(());
-    }
-
-    let op = if append { "+=" } else { "=" };
-    let script = format!(
-        r#"(() => {{
-            const el = document.querySelector({});
-            if (!el) throw new Error('Element not found');
-            el.focus();
-            el.value {} {};
-            el.dispatchEvent(new Event('input', {{ bubbles: true }}));
-            return true;
-        }})()"#,
-        serde_json::to_string(selector)?,
-        op,
-        serde_json::to_string(text)?
-    );
-    cdp.eval(&script).await?;
-    Ok(())
-}
-
-pub async fn cmd_type(config: &BrowserConfig, selector: &str, text: &str) -> Result<()> {
-    set_input_value(config, selector, text, true).await?;
-    println!("✓ Typed");
-    Ok(())
-}
-
-pub async fn cmd_fill(config: &BrowserConfig, selector: &str, text: &str) -> Result<()> {
-    set_input_value(config, selector, text, false).await?;
-    println!("✓ Filled");
-    Ok(())
-}
-
-pub async fn cmd_attach(config: &BrowserConfig, selector: &str, files: &[String]) -> Result<()> {
-    if files.is_empty() {
-        return Err(anyhow!("At least one file path is required"));
-    }
-
-    let mut cdp = cdp::connect_selected(config).await?;
-    if !is_file_input(&mut cdp, selector).await? {
-        return Err(anyhow!("Element is not an input[type=file]"));
-    }
-
-    set_file_input_files(&mut cdp, selector, files).await?;
-    println!(
-        "✓ Attached {} file{}",
-        files.len(),
-        if files.len() == 1 { "" } else { "s" }
-    );
-    Ok(())
-}
-
-async fn is_file_input(cdp: &mut CdpConnection, selector: &str) -> Result<bool> {
-    let script = format!(
-        r#"(() => {{
-            const el = document.querySelector({});
-            if (!el) throw new Error('Element not found');
-            return el instanceof HTMLInputElement && el.type === 'file';
-        }})()"#,
-        serde_json::to_string(selector)?
-    );
-    Ok(cdp.eval(&script).await?.as_bool().unwrap_or(false))
-}
-
-async fn set_file_input_files(
-    cdp: &mut CdpConnection,
-    selector: &str,
-    files: &[String],
-) -> Result<()> {
-    let files = resolve_upload_paths(files)?;
-    let node_id = find_file_input_node_id(cdp, selector).await?;
-
-    cdp.send(
-        "DOM.setFileInputFiles",
-        serde_json::json!({
-            "nodeId": node_id,
-            "files": files,
-        }),
-    )
-    .await?;
-
-    dispatch_file_change_events(cdp, selector).await
-}
-
 fn resolve_upload_paths(files: &[String]) -> Result<Vec<String>> {
     files
         .iter()
@@ -219,45 +110,6 @@ fn resolve_upload_paths(files: &[String]) -> Result<Vec<String>> {
                 .map(|path| path.to_string_lossy().into_owned())
         })
         .collect()
-}
-
-async fn find_file_input_node_id(cdp: &mut CdpConnection, selector: &str) -> Result<i64> {
-    let document = cdp
-        .send("DOM.getDocument", serde_json::json!({ "depth": 0 }))
-        .await?;
-    let root_node_id = document
-        .get("root")
-        .and_then(|root| root.get("nodeId"))
-        .and_then(|node_id| node_id.as_i64())
-        .context("DOM.getDocument did not return a root node")?;
-    let node = cdp
-        .send(
-            "DOM.querySelector",
-            serde_json::json!({
-                "nodeId": root_node_id,
-                "selector": selector,
-            }),
-        )
-        .await?;
-    node.get("nodeId")
-        .and_then(|node_id| node_id.as_i64())
-        .filter(|node_id| *node_id != 0)
-        .context("Element not found")
-}
-
-async fn dispatch_file_change_events(cdp: &mut CdpConnection, selector: &str) -> Result<()> {
-    let event_script = format!(
-        r#"(() => {{
-            const el = document.querySelector({});
-            if (!el) throw new Error('Element not found');
-            el.dispatchEvent(new Event('input', {{ bubbles: true }}));
-            el.dispatchEvent(new Event('change', {{ bubbles: true }}));
-            return Array.from(el.files || []).map((file) => file.name);
-        }})()"#,
-        serde_json::to_string(selector)?
-    );
-    cdp.eval(&event_script).await?;
-    Ok(())
 }
 
 pub async fn cmd_press(config: &BrowserConfig, key: &str) -> Result<()> {
