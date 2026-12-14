@@ -66,6 +66,7 @@ Real-page tests run with `python3 -B tests/chromium_waits.py target/debug/browse
 
 - `tests/daemon_picker.rs` checks connection identity, grant consumption, the confirmed file count without grant IDs, and errors with synthetic grants only.
 - `tests/chromium_screenshots.py` checks output pixels, dimensions and annotation isolation. `src/screenshot.rs` tests JPEG quality, PNG bytes and failed writes on malformed inputs.
+- `tests/chromium_navigation.py` checks that delayed navigation returns a matching title and URL on both new and existing tabs. Connection failures must exit nonzero, never report an initial `about:blank` or a Chromium error page as success.
 - `tests/chromium_interactions.py` checks actual selection, checkbox values, event counts, hovered control and two-axis scrolling. `tests/daemon_actions.rs` checks daemon requests and errors.
 - `tests/chromium_controls.py` runs the six-control, nested frame, open shadow tree, repeated label, stale reference, scope, diff and 100-row cases in Chromium.
 - `browser-cli/tests/cli.rs` checks fake socket responses, session binding, command rejection and backend isolation. `src/commands.rs` tests selector wait completion over simulated CDP.

@@ -685,8 +685,12 @@ async fn open_session_url(
 
 async fn navigate_target(target: &TargetJson, url: &str) -> Result<CdpConnection> {
     let mut cdp = connect_target(target).await?;
-    cdp.send("Page.navigate", serde_json::json!({ "url": url }))
+    let response = cdp
+        .send("Page.navigate", serde_json::json!({ "url": url }))
         .await?;
+    if let Some(reason) = response["errorText"].as_str() {
+        bail!("Navigation failed: {reason}");
+    }
     Ok(cdp)
 }
 

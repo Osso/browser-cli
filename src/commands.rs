@@ -53,23 +53,47 @@ pub fn open_target_url(input: &str) -> String {
 }
 
 pub async fn cmd_open(config: &BrowserConfig, url: String, json: bool) -> Result<()> {
-    let mut cdp = cdp::open_url(config, &open_target_url(&url)).await?;
-    let document = cdp
-        .eval("({title:document.title, url:location.href})")
-        .await?;
-    let title = &document["title"];
-    let final_url = &document["url"];
-
+    let destination = open_target_url(&url);
+    let mut cdp = cdp::open_url(config, &destination).await?;
+    let document = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        read_navigation(&mut cdp, &destination),
+    )
+    .await
+    .context("Timed out waiting for navigation")??;
     if json {
-        println!(
-            "{}",
-            serde_json::json!({ "title": title, "url": final_url })
-        );
+        println!("{document}");
     } else {
-        println!("✓ {}", title.as_str().unwrap_or(""));
-        println!("  {}", final_url.as_str().unwrap_or(""));
+        println!(
+            "✓ {}",
+            document["title"]
+                .as_str()
+                .context("Missing document title")?
+        );
+        println!(
+            "  {}",
+            document["url"].as_str().context("Missing document URL")?
+        );
     }
     Ok(())
+}
+
+async fn read_navigation(cdp: &mut CdpConnection, destination: &str) -> Result<serde_json::Value> {
+    let must_leave_blank = matches!(
+        destination.split(':').next(),
+        Some("http" | "https" | "file" | "data")
+    );
+    loop {
+        let document = cdp.eval("({title:document.title, url:location.href, loading:document.readyState==='loading'})").await?;
+        let url = document["url"].as_str().context("Missing document URL")?;
+        if url.starts_with("chrome-error://") {
+            bail!("Navigation failed: Chromium loaded an error page");
+        }
+        if !(must_leave_blank && url == "about:blank") && document["loading"] == false {
+            return Ok(serde_json::json!({"url":url,"title":document["title"]}));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
 }
 
 pub async fn cmd_simple_page(config: &BrowserConfig, method: &str, label: &str) -> Result<()> {
