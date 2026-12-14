@@ -96,6 +96,7 @@ fn daemon_commands(advertised: &[String], allow_eval: bool) -> BTreeSet<&'static
             "runtime_console" => &["runtime console"],
             "runtime_exceptions" => &["runtime exceptions"],
             "enpass_fill" => &["enpass-fill"],
+            "attach" if advertised.iter().any(|op| op == "pick_files") => &["attach"],
             "eval" if allow_eval => &["eval"],
             _ => &[],
         };

@@ -6,6 +6,7 @@ use tokio::net::UnixStream;
 use tokio::time::{Duration, timeout};
 
 use crate::{Command, GetCommand, TabsCommand};
+mod picker;
 
 const BROWSER_SOCKET_RELATIVE_PATH: &str = "browser/shared-tab.sock";
 const AGENT_SOCKET_RELATIVE_PATH: &str = "browser-agent/shared-tab.sock";
@@ -148,6 +149,9 @@ pub async fn run(
         Command::Open { url } => open_url(backend, selection, &url).await,
         Command::Screenshot(args) => take_screenshot(backend, selection, args).await,
         Command::Wait(args) => wait_command(backend, selection, args).await,
+        Command::Attach { selector, files } => {
+            picker::attach(backend, selection, &selector, &files).await
+        }
         Command::Find { query } => {
             let (tab, instance) = resolve_tab(backend, selection).await?;
             let result = send(backend, tab, "snapshot", "", instance.as_deref()).await?;
@@ -661,18 +665,32 @@ async fn send_to_socket_with_limit(
     let mut stream = UnixStream::connect(socket)
         .await
         .with_context(|| format!("Failed to connect to browser socket {}", socket.display()))?;
+    exchange(&mut stream, request, max_response_bytes).await
+}
+
+async fn exchange(
+    stream: &mut UnixStream,
+    request: &Request<'_>,
+    max_response_bytes: usize,
+) -> Result<serde_json::Value> {
     let payload = serde_json::to_vec(request)?;
     if payload.len() + 1 > MAX_REQUEST_BYTES {
         bail!("Browser request exceeds the message size limit");
     }
-    write_request(&mut stream, &payload).await?;
-    let response = read_bounded_line(&mut stream, max_response_bytes).await?;
+    write_request(stream, &payload).await?;
+    if request.command != "pick_files" {
+        stream
+            .shutdown()
+            .await
+            .context("Failed to close browser request")?;
+    }
+    let response = read_bounded_line(stream, max_response_bytes).await?;
     let response: Response = serde_json::from_slice(&response)
         .map_err(|_| anyhow::anyhow!("Browser returned invalid JSON"))?;
     response_result(request.command, response)
 }
 
-/// Writes one newline-terminated request and closes the write side.
+/// The picker keeps the same connection open for its one-use attachment.
 async fn write_request(stream: &mut UnixStream, request: &[u8]) -> Result<()> {
     stream
         .write_all(request)
@@ -681,11 +699,7 @@ async fn write_request(stream: &mut UnixStream, request: &[u8]) -> Result<()> {
     stream
         .write_all(b"\n")
         .await
-        .context("Failed to finish browser request")?;
-    stream
-        .shutdown()
-        .await
-        .context("Failed to close browser request")
+        .context("Failed to finish browser request")
 }
 
 fn response_result(command: &str, response: Response) -> Result<serde_json::Value> {

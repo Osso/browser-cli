@@ -27,7 +27,8 @@ Unchecked items are requirements, not available commands. Examples of new syntax
 
 - [ ] Select an option, check or uncheck a control, hover, and scroll. Verify the resulting selection, state, hover effect or scroll position.
 - [ ] Discover and act on controls in frames and open shadow roots. Identify the frame or host when needed to distinguish matches.
-- [ ] Attach files to the selected file input and verify the selected files. Close the selected Agent tab without changing another session's tab or the user's focus.
+- [ ] Attach files to the selected file input and verify the selected files. On daemons, require trusted picker approval of the destination and files. Use `pick_files` then `attach` exactly once on the same connection with the same target, tab and instance. Grants are single-use, limited to 30 seconds and bound to the client, session, field, origin and document. Cancel on disconnect, navigation, expiry or user cancellation. Never send paths or submit the form. Do not advertise attachment without a picker.
+- [ ] Close the selected Agent tab without changing another session's tab or the user's focus.
 
 ### P3 — Diagnose a page from its own tab
 
@@ -63,6 +64,7 @@ Unchecked items are requirements, not available commands. Examples of new syntax
 
 Real-page tests run with `python3 -B tests/chromium_waits.py target/debug/browser-cli` and [Chromium action tests](chromium-actions.md). The wait fixture checks hidden, attached, disabled and delayed controls, rendered text, URL, load states and timeout failures. The daemon tests below require separate live proof.
 
+- `tests/daemon_picker.rs` checks connection identity, grant consumption and errors with synthetic grants only.
 - `tests/chromium_screenshots.py` checks output pixels, dimensions and annotation isolation. `src/screenshot.rs` tests JPEG quality, PNG bytes and failed writes on malformed inputs.
 - `tests/chromium_interactions.py` checks actual selection, checkbox values, event counts, hovered control and two-axis scrolling. `tests/daemon_actions.rs` checks daemon requests and errors.
 - `tests/chromium_controls.py` runs the six-control, nested frame, open shadow tree, repeated label, stale reference, scope, diff and 100-row cases in Chromium.
