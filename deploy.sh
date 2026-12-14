@@ -3,7 +3,7 @@ set -euo pipefail
 
 readonly PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly BUILT_BINARY="$PROJECT_DIR/target/release/browser-cli"
-readonly INSTALLED_BINARY="${HOME}/.cargo/bin/browser-cli"
+readonly INSTALLED_BINARY="${BROWSER_CLI_INSTALL_DIR:-${HOME}/.cargo/bin}/browser-cli"
 
 cd "$PROJECT_DIR"
 cargo build --release --locked

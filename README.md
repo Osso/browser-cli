@@ -6,6 +6,8 @@ See the [agent automation roadmap](docs/specs/agent-automation.md) for planned c
 
 ## Installation
 
+`./deploy.sh` builds the locked release and verifies the installed hash. It installs to `~/.cargo/bin` on aso. On agent-server run it with `BROWSER_CLI_INSTALL_DIR=/home/osso/.local/bin` to update the executable already on the service path.
+
 ### From releases
 
 Download the latest binary from [releases](https://github.com/Osso/browser-cli/releases):
