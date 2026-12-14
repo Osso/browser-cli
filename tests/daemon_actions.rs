@@ -173,6 +173,35 @@ async fn daemon_capabilities_use_tab_zero_and_report_supported_commands() {
         let commands = capabilities["commands"].as_array().unwrap();
         assert!(commands.contains(&json!("click")), "{capabilities}");
         assert!(!commands.contains(&json!("attach")), "{capabilities}");
+        assert!(!commands.contains(&json!("find")), "{capabilities}");
+        let request = json!({"tab":0,"command":"capabilities","argument":""});
+        let operations = json!([
+            "snapshot",
+            "snapshot_refs",
+            "pick_files",
+            "attach",
+            "failed_requests"
+        ]);
+        let response = json!({"ok":true,"result":operations.to_string()});
+        let updated = parse_stdout_json(daemon.exchange(&args, request, response).await);
+        let commands = updated["commands"].as_array().unwrap();
+        for name in ["find", "snapshot --diff", "attach", "failed-requests"] {
+            assert!(commands.contains(&json!(name)), "{updated}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn daemon_failures_preserve_http_and_transport_categories() {
+    for (backend, socket_dir) in BACKENDS {
+        let daemon = FakeDaemon::bind(backend, socket_dir);
+        let request = json!({"tab":9,"command":"failed_requests","argument":""});
+        let rows = json!([{"url":"https://example.test/missing","method":"GET","status":404,"error":null},{"url":"https://example.test/down","method":"GET","status":null,"error":"network"}]);
+        let response = json!({"ok":true,"result":rows.to_string()});
+        let output = daemon
+            .exchange(&["--json", "failed-requests"], request, response)
+            .await;
+        assert_eq!(parse_stdout_json(output), rows);
     }
 }
 

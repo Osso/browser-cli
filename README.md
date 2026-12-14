@@ -263,6 +263,10 @@ Use `snapshot -ic --scope '#form'` for a subtree. `snapshot -ic --diff` reports 
 
 Use `select '#country' it-IT` for an exact option value, `check '#notify'` or `uncheck '#notify'` for a checkbox, `hover '#preview'` to move the pointer, and `scroll down 300` to scroll the viewport by CSS pixels. Directions are `up`, `down`, `left` and `right`. Chromium supports these commands; each daemon requires the corresponding protocol command. WPE WebDriver does not support them.
 
+### Failed requests
+
+`--json failed-requests` reads the current document's recorded failures on daemons that advertise it. Chromium instead monitors new main-document HTTP requests for 1500 ms, configurable with `--wait-ms`. It does not reload or recover events from before capture. Entries contain the method, URL without user information, query or fragment, and an HTTP status or `network`/`tls` error. A missing status with no transport error means the status was unavailable.
+
 ### Semantic search
 
 `browser-cli --session research find "Shipping address"` ranks controls without clicking. It requires a reference-capable snapshot and a CLIProxyAPI client key in `$XDG_CONFIG_HOME/browser-cli/proxy.key` (default `~/.config/browser-cli/proxy.key`). The [search client](docs/specs/semantic-find.md) sends the query and control descriptions, including row context, to `proxy/explore`. An external model may receive this text. Use only on pages whose descriptions may be shared. The CLI validates the returned positions and prints matching local rows. `--json` returns an array.

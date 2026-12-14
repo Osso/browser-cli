@@ -3,6 +3,7 @@ mod capabilities;
 mod cdp;
 mod commands;
 mod controls;
+mod failures;
 #[cfg(test)]
 mod fake_cdp;
 mod find;
@@ -170,6 +171,12 @@ enum Command {
     },
     /// Get a page tree, or actionable controls with -ic
     Snapshot(SnapshotArgs),
+    /// List HTTP and transport failures for the selected document
+    FailedRequests {
+        /// Chromium only: monitor new requests for this long (default 1500 ms)
+        #[arg(long)]
+        wait_ms: Option<u64>,
+    },
     /// Inspect Runtime console and exception events
     Runtime {
         #[command(subcommand)]
@@ -484,6 +491,9 @@ async fn run_chromium_page_command(
             controls::find(&query, rows, json).await
         }
         Command::Runtime { action } => runtime::cmd_runtime(browser, &action, json).await,
+        Command::FailedRequests { wait_ms } => {
+            failures::capture(browser, wait_ms.unwrap_or(1500), json).await
+        }
         command => run_basic_page_command(command, browser, json).await,
     }
 }
@@ -523,12 +533,6 @@ async fn run_basic_page_command(
         Command::BrokerUnlock { .. } | Command::BrokerFill { .. } => {
             bail!("Broker commands must use the Chromium command dispatcher")
         }
-        Command::Capabilities
-        | Command::Tabs { .. }
-        | Command::Snapshot(_)
-        | Command::Find { .. }
-        | Command::Runtime { .. } => {
-            bail!("This command must use the Chromium page dispatcher")
-        }
+        _ => bail!("This command must use the Chromium page dispatcher"),
     }
 }

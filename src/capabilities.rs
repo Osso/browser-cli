@@ -62,65 +62,67 @@ const CHROMIUM: &[&str] = &[
     "screenshot --quality",
     "runtime console",
     "runtime exceptions",
+    "failed-requests",
     "broker-unlock",
     "broker-fill",
 ];
 
+const DAEMON_COMMANDS: &[(&str, &[&str])] = &[
+    ("list", &["tabs list", "tabs switch"]),
+    ("new", &["tabs new"]),
+    ("close", &["close", "tabs close"]),
+    ("count", &["get count", "wait <selector>"]),
+    (
+        "wait_state",
+        &[
+            "wait --visible",
+            "wait --ready",
+            "wait --text",
+            "wait --url",
+            "wait --load",
+        ],
+    ),
+    ("url", &["get url"]),
+    ("title", &["get title"]),
+    ("text", &["get text"]),
+    ("snapshot", &["snapshot -ic"]),
+    (
+        "snapshot_refs",
+        &["snapshot --scope", "snapshot --diff", "find"],
+    ),
+    (
+        "screenshot",
+        &["screenshot", "screenshot --format", "screenshot --quality"],
+    ),
+    ("screenshot_element", &["screenshot --element"]),
+    ("screenshot_annotated", &["screenshot --annotate"]),
+    ("runtime_console", &["runtime console"]),
+    ("runtime_exceptions", &["runtime exceptions"]),
+    ("failed_requests", &["failed-requests"]),
+    ("enpass_fill", &["enpass-fill"]),
+];
+
 fn daemon_commands(advertised: &[String], allow_eval: bool) -> BTreeSet<&'static str> {
+    let available: BTreeSet<_> = advertised.iter().map(String::as_str).collect();
     let mut commands = BTreeSet::from(["wait <ms>"]);
-    for operation in advertised {
-        let names: &[&str] = match operation.as_str() {
-            "list" => &["tabs list", "tabs switch"],
-            "new" => &["tabs new"],
-            "close" => &["close", "tabs close"],
-            "count" => &["get count", "wait <selector>"],
-            "wait_state" => &[
-                "wait --visible",
-                "wait --ready",
-                "wait --text",
-                "wait --url",
-                "wait --load",
-            ],
-            "url" => &["get url"],
-            "title" => &["get title"],
-            "text" => &["get text"],
-            "snapshot" => &[
-                "snapshot -ic",
-                "snapshot --scope",
-                "snapshot --diff",
-                "find",
-            ],
-            "screenshot" => &["screenshot --format", "screenshot --quality"],
-            "screenshot_element" => &["screenshot --element"],
-            "screenshot_annotated" => &["screenshot --annotate"],
-            "runtime_console" => &["runtime console"],
-            "runtime_exceptions" => &["runtime exceptions"],
-            "enpass_fill" => &["enpass-fill"],
-            "attach" if advertised.iter().any(|op| op == "pick_files") => &["attach"],
-            "eval" if allow_eval => &["eval"],
-            _ => &[],
-        };
-        commands.extend(names);
+    for &(operation, names) in DAEMON_COMMANDS {
+        if available.contains(operation) {
+            commands.extend(names);
+        }
     }
     for name in [
-        "open",
-        "back",
-        "forward",
-        "reload",
-        "click",
-        "type",
-        "fill",
-        "select",
-        "check",
-        "uncheck",
-        "hover",
-        "scroll",
-        "press",
-        "screenshot",
+        "open", "back", "forward", "reload", "click", "type", "fill", "select", "check", "uncheck",
+        "hover", "scroll", "press",
     ] {
-        if advertised.iter().any(|s| s == name) {
+        if available.contains(name) {
             commands.insert(name);
         }
+    }
+    if allow_eval && available.contains("eval") {
+        commands.insert("eval");
+    }
+    if available.contains("pick_files") && available.contains("attach") {
+        commands.insert("attach");
     }
     commands
 }

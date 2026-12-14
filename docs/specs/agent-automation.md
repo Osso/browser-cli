@@ -35,7 +35,7 @@ Unchecked items are requirements, not available commands. Examples of new syntax
 - [ ] **Browser dependency: error console.** `runtime console` must include page console messages, including `console.error`. `runtime exceptions` must report uncaught JavaScript errors. An error during initial page load must be readable after `open` without reloading or repeating the action.
 - [ ] On both `--browser browser` and `--browser agent`, use the selected tab and instance for `runtime_console` and `runtime_exceptions`. Return a JSON array for the current document only. Use `[]` for available capture with no events and an explicit error when capture is unavailable. Never mix events from other tabs, private windows or the previous document.
 - [ ] Report console `type` and `text`, or exception `message`, plus `url`, `lineNumber` and `columnNumber` when available. Support machine-readable output.
-- [ ] Report failed requests and HTTP response status when available. Distinguish a connection failure from an HTTP error response and from unavailable status data.
+- [ ] `failed-requests` distinguishes HTTP status ≥400, network or TLS failure, and unavailable status data. Exclude headers, bodies, URL user information, query strings and fragments. Daemons return current-document events. Chromium listens for new main-document HTTP events during a bounded `--wait-ms` interval.
 - [ ] Support element screenshots, lossless output, adjustable JPEG quality and annotations that correspond to snapshot references.
 
 ### Backend discovery and instructions
@@ -65,6 +65,7 @@ Unchecked items are requirements, not available commands. Examples of new syntax
 Real-page tests run with `python3 -B tests/chromium_waits.py target/debug/browser-cli` and [Chromium action tests](chromium-actions.md). The wait fixture checks hidden, attached, disabled and delayed controls, rendered text, URL, load states and timeout failures. The daemon tests below require separate live proof.
 
 - `tests/daemon_picker.rs` checks connection identity, grant consumption, the confirmed file count without grant IDs, and errors with synthetic grants only.
+- `src/failures.rs` tests failure validation and sanitization; `tests/chromium_failures.py` checks a live HTTP 503, disconnection and tab/document isolation.
 - `tests/chromium_screenshots.py` checks output pixels, dimensions and annotation isolation. `src/screenshot.rs` tests JPEG quality, PNG bytes and failed writes on malformed inputs.
 - `tests/chromium_navigation.py` checks that delayed navigation returns a matching title and URL on both new and existing tabs. Connection failures must exit nonzero, never report an initial `about:blank` or a Chromium error page as success.
 - `tests/chromium_interactions.py` checks actual selection, checkbox values, event counts, hovered control and two-axis scrolling. `tests/daemon_actions.rs` checks daemon requests and errors.

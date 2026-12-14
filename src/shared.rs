@@ -162,6 +162,16 @@ pub async fn run(
             crate::controls::find(&query, rows, json).await
         }
         Command::Runtime { action } => read_runtime(backend, selection, action, json).await,
+        Command::FailedRequests { wait_ms } => {
+            if wait_ms.is_some() {
+                bail!("--wait-ms requires --browser chromium");
+            }
+            let (tab, instance) = resolve_tab(backend, selection).await?;
+            let result = send(backend, tab, "failed_requests", "", instance.as_deref())
+                .await
+                .context("Failed-request capture unavailable")?;
+            crate::failures::print_daemon(&result, json)
+        }
         command => run_page_command(backend, command, selection, json).await,
     }
 }
