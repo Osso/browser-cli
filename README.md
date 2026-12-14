@@ -85,13 +85,13 @@ The named session is an independent persistent WebDriver session. A WPE session 
 
 `--session` isolates a tab, **not a signed-out profile**. Do not infer guest status from a new session. For an isolated check, launch the installed browser on a fresh headless `Seat` from the browser project's `scripts/seat.py`. Keep its private runtime, data, state, configuration and cache; pass that runtime and state to each CLI command. Verify the site's signed-out state before a guest workflow. Never change a shared profile to perform that check.
 
-On aso, this synthetic probe runs two disposable full-browser seats on the same loopback origin. It checks image completion and natural dimensions, writes a storage marker on the first seat only and verifies absence on the second:
+Use `scripts/` from the `Osso/browser` revision that matches the installed build. Keep `src/browser/style.rs` from that revision in the same source tree. Do not use the obsolete Syncthing browser checkout on aso. On aso, this synthetic probe runs two disposable full-browser seats on the same loopback origin. It checks image completion and natural dimensions, writes a storage marker on the first seat only and verifies absence on the second:
 
 ```text
-/usr/bin/python -B tests/private_seat.py --dimensions --browser browser --scripts /syncthing/Sync/Projects/apps/browser/scripts --binary /home/osso/.cargo/bin/browser-cli --app /home/osso/.local/libexec/browser/bin/browser
+/usr/bin/python -B tests/private_seat.py --dimensions --browser browser --scripts /path/to/matching/browser/scripts --binary /home/osso/.cargo/bin/browser-cli --app /home/osso/.local/libexec/browser/bin/browser
 ```
 
-Omit `--dimensions` for the private daemon acceptance suite. On agent-server use `--browser agent`, `--scripts /srv/pi-projects/browser/src/scripts`, `--binary /home/osso/.local/bin/browser-cli` and `--app /home/osso/.local/libexec/browser-agent/bin/browser`. The image probe requires `eval`, which is not available through `--browser agent`.
+Use `--diagnostics-only` for the HTTP and network failure checks in disposable tabs. Omit both flags for the private daemon acceptance suite. On agent-server use `--browser agent`, `--scripts /path/to/matching/browser/scripts`, `--binary /home/osso/.local/bin/browser-cli` and `--app /home/osso/.local/libexec/browser-agent/bin/browser`. The image probe requires `eval`, which is not available through `--browser agent`.
 
 ## Backend capabilities
 

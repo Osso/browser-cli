@@ -243,6 +243,13 @@ throw new Error('fixture-exception-{name}');
 @contextmanager
 def serve_pages():
     pages = {
+        "network-clean.html": '<!doctype html><title>Clean</title><p id="network-clean">Clean</p>',
+        "failures.html": """<!doctype html><title>Failure fixture</title>
+        <input type=file id=upload><script>
+        Promise.allSettled([fetch('/unavailable?private-query#fragment'),
+                            fetch('/disconnect?private-query#fragment')]).then(() => {
+            document.body.insertAdjacentHTML('beforeend','<p id="finished">Finished</p>');
+        });</script>""",
         "primary.html": error_page("primary"),
         "second.html": error_page("second"),
         "clean.html": '<!doctype html><title>Clean fixture</title><p id="page">Clean document</p>',
@@ -259,6 +266,16 @@ def serve_pages():
     class Handler(SimpleHTTPRequestHandler):
         def do_GET(self):
             name = self.path.removeprefix("/")
+            if name.startswith("disconnect?"):
+                self.close_connection = True
+                return
+            if name.startswith("unavailable?"):
+                self.send_error(503, "private-response")
+                return
+            if name == "favicon.ico":
+                self.send_response(204)
+                self.end_headers()
+                return
             if name not in pages:
                 self.send_error(404)
                 return
@@ -595,10 +612,61 @@ def record_case(failures, name, action, *args):
         print(f"PASS {name}", flush=True)
 
 
-def exercise(binary, backend, env, socket, failures):
+def check_diagnostics(page, other, backend):
+    capabilities = json.loads(page.call("--json", "capabilities"))
+    require(capabilities["backend"] == backend, capabilities)
+    commands = capabilities["commands"]
+    require("failed-requests" in commands, commands)
+    page.open_attempted = other.open_attempted = True
+    page.call("open", page.origin + "/failures.html")
+    page.wait("#finished", timeout_ms=8000)
+    other.call("open", other.origin + "/network-clean.html")
+    other.wait("#network-clean", timeout_ms=8000)
+    rows = page.array("failed-requests")
+    require(all(set(row) == {"url", "method", "status", "error"} for row in rows), rows)
+    actual = {(row["url"], row["method"], row["status"], row["error"]) for row in rows}
+    require(
+        actual
+        == {
+            (page.origin + "/unavailable", "GET", 503, None),
+            (page.origin + "/disconnect", "GET", None, "network"),
+        },
+        rows,
+    )
+    require(not other.array("failed-requests"), "Cross-tab failure leak")
+    for kind in ("console", "exceptions"):
+        if f"runtime {kind}" not in commands:
+            result = page.run("--json", "runtime", kind)
+            require(
+                result.returncode
+                and not result.stdout
+                and "unavailable" in result.stderr,
+                result,
+            )
+    if backend == "agent":
+        require("attach" not in commands, commands)
+        result = page.run("attach", "#upload")
+        require(result.returncode and "unavailable" in result.stderr, result)
+    page.call("open", page.origin + "/network-clean.html")
+    page.wait("#network-clean", timeout_ms=8000)
+    require(not page.array("failed-requests"), "Previous-document failure leak")
+    print("  HTTP 503, disconnect, sanitized URLs, clean second tab and navigation")
+
+
+def exercise(binary, backend, env, socket, failures, diagnostics_only):
     with serve_pages() as (origin, requests, pending, release):
         primary, second = (Page(binary, backend, env, socket, origin) for _ in range(2))
         try:
+            record_case(
+                failures,
+                "network diagnostics",
+                check_diagnostics,
+                primary,
+                second,
+                backend,
+            )
+            if diagnostics_only:
+                return
             record_case(
                 failures,
                 "runtime and clean navigation",
@@ -622,7 +690,7 @@ def exercise(binary, backend, env, socket, failures):
             )
         finally:
             for name, page in (("primary", primary), ("second", second)):
-                if page.open_attempted:
+                if page.open_attempted and not diagnostics_only:
                     record_case(failures, f"close {name} session", page.close)
                     print(
                         f"  {name}: {page.calls} CLI commands including checks and cleanup"
@@ -633,6 +701,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--browser", choices=tuple(SOCKETS), required=True)
+    parser.add_argument("--diagnostics-only", action="store_true")
     parser.add_argument("--xdg-runtime-dir", type=Path, required=True)
     parser.add_argument("--xdg-state-home", type=Path, required=True)
     args = parser.parse_args()
@@ -646,7 +715,7 @@ def main():
 
     failures = []
     try:
-        exercise(binary, args.browser, env, socket, failures)
+        exercise(binary, args.browser, env, socket, failures, args.diagnostics_only)
     finally:
         record_case(
             failures,

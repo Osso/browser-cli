@@ -108,6 +108,11 @@ def main():
         "--app", required=True, type=Path, help="Installed browser build"
     )
     parser.add_argument(
+        "--diagnostics-only",
+        action="store_true",
+        help="Test daemon network failures in two disposable tabs",
+    )
+    parser.add_argument(
         "--dimensions",
         action="store_true",
         help="Run only the synthetic storage and image isolation probe",
@@ -124,6 +129,7 @@ def main():
                 sys.executable,
                 "-B",
                 runner,
+                *(["--diagnostics-only"] if args.diagnostics_only else []),
                 "--binary",
                 args.binary,
                 "--browser",
