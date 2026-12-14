@@ -46,24 +46,9 @@ impl ScreenshotArgs {
 
     pub fn validate(&self) -> Result<()> {
         ensure!(
-            !(self.full && self.element.is_some()),
-            "--full cannot be used with --element"
+            self.quality.is_none() || self.format == ScreenshotFormat::Jpeg,
+            "--quality requires JPEG format"
         );
-        let annotate_conflict = self.full || self.element.is_some();
-        ensure!(
-            !(self.annotate && annotate_conflict),
-            "--annotate cannot be used with --full or --element"
-        );
-        if let Some(quality) = self.quality {
-            ensure!(
-                self.format == ScreenshotFormat::Jpeg,
-                "--quality requires JPEG format"
-            );
-            ensure!(
-                JPEG_QUALITY_RANGE.contains(&i64::from(quality)),
-                "--quality must be between 1 and 100"
-            );
-        }
         Ok(())
     }
 
@@ -200,12 +185,9 @@ mod tests {
             assert_eq!(args.quality, Some(quality));
             assert!(args.validate().is_ok());
         }
-        let mut args = parse(&[]);
-        for (text, quality) in [("0", 0), ("101", 101)] {
+        for text in ["0", "101"] {
             let error = Cli::try_parse_from(["screenshot", "--quality", text]).unwrap_err();
             assert_eq!(error.kind(), ErrorKind::ValueValidation);
-            args.quality = Some(quality);
-            assert!(args.validate().is_err());
         }
     }
 

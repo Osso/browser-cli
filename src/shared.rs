@@ -152,15 +152,7 @@ pub async fn run(
         Command::Attach { selector, files } => {
             picker::attach(backend, selection, &selector, &files).await
         }
-        Command::Find { query } => {
-            let (tab, instance) = resolve_tab(backend, selection).await?;
-            let result = send(backend, tab, "snapshot", "", instance.as_deref()).await?;
-            let text = result
-                .as_str()
-                .context("Invalid browser snapshot response")?;
-            let rows = serde_json::from_str(text).context("Malformed browser snapshot")?;
-            crate::controls::find(&query, rows, json).await
-        }
+        Command::Find { query } => search(backend, selection, &query, json).await,
         Command::Runtime { action } => read_runtime(backend, selection, action, json).await,
         Command::FailedRequests { wait_ms } => {
             if wait_ms.is_some() {
@@ -174,6 +166,21 @@ pub async fn run(
         }
         command => run_page_command(backend, command, selection, json).await,
     }
+}
+
+async fn search(
+    backend: SharedBackend,
+    selection: TargetSelection,
+    query: &str,
+    json: bool,
+) -> Result<()> {
+    let (tab, instance) = resolve_tab(backend, selection).await?;
+    let result = send(backend, tab, "snapshot", "", instance.as_deref()).await?;
+    let text = result
+        .as_str()
+        .context("Invalid browser snapshot response")?;
+    let rows = serde_json::from_str(text).context("Malformed browser snapshot")?;
+    crate::controls::find(query, rows, json).await
 }
 
 async fn run_tabs_command(
@@ -579,11 +586,27 @@ fn command_request(backend: SharedBackend, command: Command) -> Result<(&'static
         Command::EnpassFill { origin, username } => {
             ("enpass_fill", enpass_argument(&origin, &username)?)
         }
-        Command::Open { url } => ("open", crate::commands::open_target_url(&url)),
         Command::Back => ("back", String::new()),
         Command::Forward => ("forward", String::new()),
         Command::Reload => ("reload", String::new()),
         Command::Close => ("close", String::new()),
+        Command::Get { what } => get_request(backend, what)?,
+        Command::Eval { script } if backend == SharedBackend::Browser => ("eval", script),
+        Command::Snapshot(args) if args.actionable() => {
+            let argument = if args.scope.is_some() || args.diff {
+                serde_json::json!({"scope":args.scope,"diff":args.diff}).to_string()
+            } else {
+                String::new()
+            };
+            ("snapshot", argument)
+        }
+        other => return interaction_request(backend, other),
+    };
+    Ok(request)
+}
+
+fn interaction_request(backend: SharedBackend, command: Command) -> Result<(&'static str, String)> {
+    let request = match command {
         Command::Click { selector } => ("click", selector),
         Command::Check { selector } => ("check", selector),
         Command::Uncheck { selector } => ("uncheck", selector),
@@ -606,16 +629,6 @@ fn command_request(backend: SharedBackend, command: Command) -> Result<(&'static
             ("type", serde_json::json!([selector, text]).to_string())
         }
         Command::Press { key } => ("press", key),
-        Command::Get { what } => get_request(backend, what)?,
-        Command::Eval { script } if backend == SharedBackend::Browser => ("eval", script),
-        Command::Snapshot(args) if args.actionable() => {
-            let argument = if args.scope.is_some() || args.diff {
-                serde_json::json!({"scope":args.scope,"diff":args.diff}).to_string()
-            } else {
-                String::new()
-            };
-            ("snapshot", argument)
-        }
         _ => bail!(
             "Command is not supported by --browser {}",
             backend.flag_name()
@@ -847,7 +860,7 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_argument_is_empty_and_open_url_matches_chromium_normalization() {
+    fn snapshot_argument_is_empty_and_get_html_is_unsupported() {
         let request = command_request(
             SharedBackend::Browser,
             Command::Snapshot(crate::SnapshotArgs {
@@ -864,26 +877,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(request, ("snapshot", String::new()));
-        assert_eq!(
-            command_request(
-                SharedBackend::Browser,
-                Command::Open {
-                    url: "example.com/path".into(),
-                },
-            )
-            .unwrap(),
-            ("open", "https://example.com/path".into())
-        );
-        assert_eq!(
-            command_request(
-                SharedBackend::Browser,
-                Command::Open {
-                    url: "http://example.com/path".into(),
-                },
-            )
-            .unwrap(),
-            ("open", "http://example.com/path".into())
-        );
         assert!(
             command_request(
                 SharedBackend::Browser,

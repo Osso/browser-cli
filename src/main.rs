@@ -437,6 +437,10 @@ async fn main() -> Result<()> {
     {
         bail!("enpass-fill requires --browser browser");
     }
+    dispatch(cli, backend).await
+}
+
+async fn dispatch(cli: Cli, backend: BrowserKind) -> Result<()> {
     if matches!(backend, BrowserKind::Wpe) {
         let session = cli
             .session
@@ -509,6 +513,20 @@ async fn run_basic_page_command(
         Command::Forward => commands::cmd_simple_page(browser, "Page.goForward", "Forward").await,
         Command::Reload => commands::cmd_simple_page(browser, "Page.reload", "Reloaded").await,
         Command::Close => commands::cmd_simple_page(browser, "Page.close", "Closed").await,
+        Command::Screenshot(args) => screenshot::capture_chromium(browser, args).await,
+        Command::Eval { script } => commands::cmd_eval(browser, &script, json).await,
+        Command::Get { what } => commands::cmd_get(browser, &what, json).await,
+        Command::Wait(args) => commands::cmd_wait(browser, args).await,
+        Command::EnpassFill { .. } => bail!("enpass-fill requires --browser browser"),
+        Command::BrokerUnlock { .. } | Command::BrokerFill { .. } => {
+            bail!("Broker commands must use the Chromium command dispatcher")
+        }
+        command => run_interaction(command, browser).await,
+    }
+}
+
+async fn run_interaction(command: Command, browser: &cdp::BrowserConfig) -> Result<()> {
+    match command {
         Command::Click { selector } => commands::cmd_pointer(browser, &selector, "click").await,
         Command::Hover { selector } => commands::cmd_pointer(browser, &selector, "hover").await,
         Command::Check { selector } => commands::cmd_pointer(browser, &selector, "check").await,
@@ -525,14 +543,6 @@ async fn run_basic_page_command(
             commands::cmd_attach(browser, &selector, &files).await
         }
         Command::Press { key } => commands::cmd_press(browser, &key).await,
-        Command::Screenshot(args) => screenshot::capture_chromium(browser, args).await,
-        Command::Eval { script } => commands::cmd_eval(browser, &script, json).await,
-        Command::Get { what } => commands::cmd_get(browser, &what, json).await,
-        Command::Wait(args) => commands::cmd_wait(browser, args).await,
-        Command::EnpassFill { .. } => bail!("enpass-fill requires --browser browser"),
-        Command::BrokerUnlock { .. } | Command::BrokerFill { .. } => {
-            bail!("Broker commands must use the Chromium command dispatcher")
-        }
         _ => bail!("This command must use the Chromium page dispatcher"),
     }
 }

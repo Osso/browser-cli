@@ -139,6 +139,38 @@ async fn daemon_actions_forward_targets_and_print_text_results() {
 }
 
 #[tokio::test]
+async fn daemon_element_and_annotated_screenshots_keep_the_supplied_png() {
+    use base64::Engine;
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(12, 7)
+        .write_to(&mut cursor, image::ImageFormat::Png)
+        .unwrap();
+    let png = cursor.into_inner();
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&png);
+    for (backend, directory) in BACKENDS {
+        let daemon = FakeDaemon::bind(backend, directory);
+        let path = daemon.runtime.join("test.png");
+        for (flags, command, argument) in [
+            (vec!["--element", "@a"], "screenshot_element", "@a"),
+            (vec!["--annotate"], "screenshot_annotated", ""),
+        ] {
+            let mut args = vec!["screenshot", "--format", "png", path.to_str().unwrap()];
+            args.extend(flags);
+            let output = daemon
+                .exchange(
+                    &args,
+                    json!({"tab":9,"command":command,"argument":argument}),
+                    json!({"ok":true,"result":encoded}),
+                )
+                .await;
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(fs::read(&path).unwrap(), png);
+            fs::remove_file(&path).unwrap();
+        }
+    }
+}
+
+#[tokio::test]
 async fn daemon_snapshot_decodes_scoped_diff_as_json() {
     let args = ["--json", "snapshot", "-ic", "--scope", "#a", "--diff"];
     let rows = json!([{"ref": "@a", "label": "Save", "role": "button"}]);
