@@ -232,5 +232,5 @@
     }
   }
 
-  return globalThis[key] = { select, snapshot, bounds, visible };
+  return globalThis[key] = { select, snapshot, bounds, visible, reference };
 })();

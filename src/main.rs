@@ -114,8 +114,23 @@ enum Command {
     /// Close browser/tab
     #[command(visible_alias = "quit", visible_alias = "exit")]
     Close,
-    /// Click an element
+    /// Click a unique CSS, role/name or reference target
     Click { selector: String },
+    /// Select one enabled option by exact value
+    Select { selector: String, value: String },
+    /// Check a checkbox unless it is already checked
+    Check { selector: String },
+    /// Clear a checkbox unless it is already clear
+    Uncheck { selector: String },
+    /// Move the pointer to a control
+    Hover { selector: String },
+    /// Scroll the viewport in CSS pixels
+    Scroll {
+        #[arg(value_enum)]
+        direction: Direction,
+        #[arg(value_parser = clap::value_parser!(i32).range(1..))]
+        pixels: i32,
+    },
     /// Type text into an element
     Type { selector: String, text: String },
     /// Clear and fill an element. For file inputs, attaches the file path.
@@ -165,6 +180,25 @@ enum Command {
     },
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum Direction {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+impl Direction {
+    fn offsets(self, pixels: i32) -> (i32, i32) {
+        match self {
+            Self::Up => (0, -pixels),
+            Self::Down => (0, pixels),
+            Self::Left => (-pixels, 0),
+            Self::Right => (pixels, 0),
+        }
+    }
+}
+
 #[derive(Args)]
 struct SnapshotArgs {
     /// Only include interactive elements
@@ -173,7 +207,7 @@ struct SnapshotArgs {
     /// Remove structural elements without meaningful content
     #[arg(short, long)]
     compact: bool,
-    /// Limit -ic to one CSS selector or reference (Chromium)
+    /// Limit -ic to one CSS selector or reference
     #[arg(long, requires_all = ["interactive", "compact"], conflicts_with_all = ["react","depth","filter","full","mini"])]
     scope: Option<String>,
     /// Print changes since the last -ic snapshot in this document and scope
@@ -465,7 +499,16 @@ async fn run_basic_page_command(
         Command::Forward => commands::cmd_simple_page(browser, "Page.goForward", "Forward").await,
         Command::Reload => commands::cmd_simple_page(browser, "Page.reload", "Reloaded").await,
         Command::Close => commands::cmd_simple_page(browser, "Page.close", "Closed").await,
-        Command::Click { selector } => commands::cmd_click(browser, &selector).await,
+        Command::Click { selector } => commands::cmd_pointer(browser, &selector, "click").await,
+        Command::Hover { selector } => commands::cmd_pointer(browser, &selector, "hover").await,
+        Command::Check { selector } => commands::cmd_pointer(browser, &selector, "check").await,
+        Command::Uncheck { selector } => commands::cmd_pointer(browser, &selector, "uncheck").await,
+        Command::Select { selector, value } => {
+            commands::cmd_select(browser, &selector, &value).await
+        }
+        Command::Scroll { direction, pixels } => {
+            commands::cmd_scroll(browser, direction.offsets(pixels)).await
+        }
         Command::Type { selector, text } => commands::cmd_type(browser, &selector, &text).await,
         Command::Fill { selector, text } => commands::cmd_fill(browser, &selector, &text).await,
         Command::Attach { selector, files } => {

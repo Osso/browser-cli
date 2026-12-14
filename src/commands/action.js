@@ -1,5 +1,7 @@
 ((selector, action, text) => {
   let previous;
+  const checkbox = action === "check" || action === "uncheck";
+  const pointer = action === "click" || action === "hover" || checkbox;
   const textTypes = [
     "text",
     "search",
@@ -15,8 +17,9 @@
   function blocked(el, rect) {
     if (!controls.visible(el)) return "not visible";
     if (el.closest(disabled)) return "disabled";
-    if (action === "click") {
-      return rect ? undefined : "center covered or outside viewport";
+    if (pointer) return rect ? undefined : "center covered or outside viewport";
+    if (action === "select") {
+      return el.localName === "select" ? undefined : "not a select control";
     }
     if (el.matches("input[type=file i]") && action !== "type") return;
     if (action === "attach") return "not a file input";
@@ -33,6 +36,22 @@
       ["x", "y", "width", "height"].every((key) =>
         previous.rect[key] === rect[key]
       );
+  }
+
+  function chooseOption(el) {
+    const options = [...el.options].filter((o) => o.value === text);
+    if (options.length !== 1 || options[0].matches(":disabled")) {
+      throw new Error("Expected one enabled option with this value");
+    }
+    if (el.selectedOptions.length === 1 && options[0].selected) return true;
+    el.value = text;
+    for (const type of ["input", "change"]) {
+      el.dispatchEvent(new Event(type, { bubbles: true }));
+    }
+    if (!el.isConnected || el.value !== text) {
+      throw new Error("Selection did not persist");
+    }
+    return true;
   }
 
   function write(el) {
@@ -58,14 +77,14 @@
       throw new Error(`Ambiguous target: ${matches.length} matches`);
     }
     const el = matches[0];
-    if (el && action === "click") {
+    if (el && pointer) {
       el.scrollIntoView({
         behavior: "instant",
         block: "nearest",
         inline: "nearest",
       });
     }
-    const rect = el && controls.bounds(el, action === "click");
+    const rect = el && controls.bounds(el, pointer);
     const reason = el ? blocked(el, rect) : "not found";
     if (reason) {
       previous = undefined;
@@ -75,7 +94,15 @@
       previous = { el, rect, type: el.type };
       return "not stable";
     }
-    if (action === "click") return JSON.stringify(rect);
+    if (action === "select") return chooseOption(el);
+    if (checkbox) {
+      if (!el.matches("input[type=checkbox i]")) {
+        throw new Error("Not a checkbox");
+      }
+      if (el.checked === (action === "check")) return true;
+      rect.ref = controls.reference(el);
+    }
+    if (pointer) return JSON.stringify(rect);
     if (el.type === "file" && el.localName === "input") return el;
     return write(el);
   };

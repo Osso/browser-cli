@@ -5,14 +5,58 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use tokio::time::{Duration, sleep, timeout};
 
-pub async fn cmd_click(config: &BrowserConfig, selector: &str) -> Result<()> {
+pub async fn cmd_pointer(config: &BrowserConfig, selector: &str, action: &str) -> Result<()> {
     let mut cdp = cdp::connect_selected(config).await?;
-    let rect = perform(&mut cdp, selector, "click", "").await?;
-    let point = click_point(&rect)?;
-    for (_, params) in mouse_click_events(point) {
+    let target = perform(&mut cdp, selector, action, "").await?;
+    if target != true {
+        dispatch_pointer(&mut cdp, action, &target).await?;
+    }
+    println!(
+        "✓ {}",
+        match action {
+            "click" => "Clicked",
+            "hover" => "Hovered",
+            "check" => "Checked",
+            _ => "Unchecked",
+        }
+    );
+    Ok(())
+}
+
+async fn dispatch_pointer(cdp: &mut CdpConnection, action: &str, target: &Value) -> Result<()> {
+    let (x, y) = click_point(target)?;
+    if action == "hover" {
+        cdp.send(
+            "Input.dispatchMouseEvent",
+            json!({"type":"mouseMoved","x":x,"y":y}),
+        )
+        .await?;
+        return Ok(());
+    }
+    for (_, params) in mouse_click_events((x, y)) {
         cdp.send("Input.dispatchMouseEvent", params).await?;
     }
-    println!("✓ Clicked");
+    if matches!(action, "check" | "uncheck") {
+        let script = format!("controls.select({})[0].checked", target["ref"]);
+        if crate::controls::evaluate(cdp, &script, true).await? != (action == "check") {
+            bail!("Checkbox did not reach requested state");
+        }
+    }
+    Ok(())
+}
+
+pub async fn cmd_select(config: &BrowserConfig, selector: &str, value: &str) -> Result<()> {
+    let mut cdp = cdp::connect_selected(config).await?;
+    perform(&mut cdp, selector, "select", value).await?;
+    println!("✓ Selected");
+    Ok(())
+}
+
+pub async fn cmd_scroll(config: &BrowserConfig, (x, y): (i32, i32)) -> Result<()> {
+    let mut cdp = cdp::connect_selected(config).await?;
+    let script = format!("window.scrollBy({{left:{x},top:{y},behavior:'instant'}})");
+    cdp.eval(&script).await?;
+    println!("✓ Scrolled");
     Ok(())
 }
 

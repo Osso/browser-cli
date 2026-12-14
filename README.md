@@ -85,7 +85,7 @@ Use `--browser browser` or `--browser agent` to send commands over the current u
 
 Backend precedence is `--browser` > `$BROWSER_CLI_BROWSER` > `~/.config/environment.d/70-browser-cli.conf` > compiled default `browser` (used when the file is absent and neither flag nor env is set). The file must contain a single plain `BROWSER_CLI_BROWSER=browser` assignment (replace `browser` with the backend name); it is not shell-parsed. Valid values are `browser`, `chromium`, `wpe`, and `agent`; the flag and config file reject `shared`. Until Pi workers restart with the new setting, only the inherited environment variable accepts `BROWSER_CLI_BROWSER=shared` as `browser`. Remove this temporary exception after that restart. Without a `--browser` or `$BROWSER_CLI_BROWSER` override, a malformed or unreadable config file is an error. Invalid backend values fail before a connection. Bare `browser-cli` with no env and no config therefore selects the same `browser` daemon as explicit `--browser browser`; select Chromium explicitly with `--browser chromium` for CDP work.
 
-`tabs list` and `tabs new [URL]` need no selector. `tabs new` opens a blank tab if you omit the URL. It rejects `--tab`. With `--session KEY`, it binds the key to the new tab. `tabs close` is not supported.
+`tabs list` and `tabs new [URL]` need no selector. `tabs new` opens a blank tab if you omit the URL. It rejects `--tab`. With `--session KEY`, it binds the key to the new tab. `close` and `tabs close` both request closure of the selected tab. They require daemon `close` support.
 
 Page commands need a numeric `--tab <id>` or a session binding created with `open`, `tabs new`, or `tabs switch`. `browser` and `agent` store session bindings separately from Chromium and from each other (`$XDG_STATE_HOME/browser-cli/shared-sessions` and `$XDG_STATE_HOME/browser-cli/agent-sessions` — the `shared-sessions` directory name is preserved). Bindings store `<id>:<instance>` to prevent stale selections after a daemon restart.
 
@@ -248,6 +248,10 @@ browser-cli --browser chromium screenshot --full path.jpg # Full page
 `snapshot -ic` lists visible controls, their names and relevant states. `--json` returns an array. Plain `snapshot` still prints the accessibility tree. Pass the `@…` reference from a compact snapshot to `click`, `fill`, `type` or `attach`. It identifies the original element, not its position. Take a new snapshot after navigation or replacement. Use a CSS selector or `role=button[name=Save]` to select by exact name instead. The role and name lookup uses DOM labels, not a complete accessibility tree.
 
 Use `snapshot -ic --scope '#form'` for a subtree. `snapshot -ic --diff` reports added (`+`), changed (`~`) and removed (`-`) controls since the last snapshot in that document and scope. Open shadow trees and same-origin frames are included; closed roots and cross-origin frames are not.
+
+### Control actions
+
+Use `select '#country' it-IT` for an exact option value, `check '#notify'` or `uncheck '#notify'` for a checkbox, `hover '#preview'` to move the pointer, and `scroll down 300` to scroll the viewport by CSS pixels. Directions are `up`, `down`, `left` and `right`. Chromium supports these commands; each daemon requires the corresponding protocol command. WPE WebDriver does not support them.
 
 ### Semantic search
 

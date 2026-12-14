@@ -80,7 +80,7 @@ pub async fn cmd_simple_page(config: &BrowserConfig, method: &str, label: &str) 
 }
 
 mod action;
-pub use action::{cmd_attach, cmd_click, cmd_fill, cmd_type};
+pub use action::{cmd_attach, cmd_fill, cmd_pointer, cmd_scroll, cmd_select, cmd_type};
 
 fn click_point(rect: &serde_json::Value) -> Result<(f64, f64)> {
     let value = |name| {

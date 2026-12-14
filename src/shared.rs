@@ -189,10 +189,7 @@ async fn run_tabs_command(
         TabsCommand::Switch { index } => {
             switch_browser_session(backend, selection.session, index).await
         }
-        TabsCommand::Close => bail!(
-            "Only tabs list, tabs new and tabs switch are supported by --browser {}",
-            backend.flag_name()
-        ),
+        TabsCommand::Close => run_page_command(backend, Command::Close, selection, json).await,
     }
 }
 
@@ -582,7 +579,22 @@ fn command_request(backend: SharedBackend, command: Command) -> Result<(&'static
         Command::Back => ("back", String::new()),
         Command::Forward => ("forward", String::new()),
         Command::Reload => ("reload", String::new()),
+        Command::Close => ("close", String::new()),
         Command::Click { selector } => ("click", selector),
+        Command::Check { selector } => ("check", selector),
+        Command::Uncheck { selector } => ("uncheck", selector),
+        Command::Hover { selector } => ("hover", selector),
+        Command::Select { selector, value } => (
+            "select",
+            serde_json::json!({"target":selector,"value":value}).to_string(),
+        ),
+        Command::Scroll { direction, pixels } => {
+            let (x, y) = direction.offsets(pixels);
+            (
+                "scroll",
+                serde_json::json!({"target":"","x":x,"y":y}).to_string(),
+            )
+        }
         Command::Fill { selector, text } => {
             ("fill", serde_json::json!([selector, text]).to_string())
         }
@@ -592,8 +604,13 @@ fn command_request(backend: SharedBackend, command: Command) -> Result<(&'static
         Command::Press { key } => ("press", key),
         Command::Get { what } => get_request(backend, what)?,
         Command::Eval { script } if backend == SharedBackend::Browser => ("eval", script),
-        Command::Snapshot(args) if args.actionable() && args.scope.is_none() && !args.diff => {
-            ("snapshot", String::new())
+        Command::Snapshot(args) if args.actionable() => {
+            let argument = if args.scope.is_some() || args.diff {
+                serde_json::json!({"scope":args.scope,"diff":args.diff}).to_string()
+            } else {
+                String::new()
+            };
+            ("snapshot", argument)
         }
         _ => bail!(
             "Command is not supported by --browser {}",
@@ -689,6 +706,18 @@ fn response_result(command: &str, response: Response) -> Result<serde_json::Valu
         match response.error.as_ref().and_then(serde_json::Value::as_str) {
             Some("denied") => bail!("Enpass fill denied"),
             Some("unavailable") => bail!("Enpass fill unavailable"),
+            _ => (),
+        }
+    }
+    if command != "enpass_fill"
+        && let Some(reason) = response.error.as_ref().and_then(serde_json::Value::as_str)
+    {
+        match reason {
+            "target not found" | "ambiguous target" | "not visible" | "not stable" | "disabled"
+            | "obstructed" | "not editable" | "invalid selector" | "invalid argument"
+            | "stale reference" | "document changed" | "unavailable" => {
+                bail!("Browser {command}: {reason}")
+            }
             _ => (),
         }
     }
