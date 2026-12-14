@@ -91,7 +91,7 @@ Use `scripts/` from the `Osso/browser` revision that matches the installed build
 /usr/bin/python -B tests/private_seat.py --dimensions --browser browser --scripts /path/to/matching/browser/scripts --binary /home/osso/.cargo/bin/browser-cli --app /home/osso/.local/libexec/browser/bin/browser
 ```
 
-Use `--diagnostics-only` for the HTTP and network failure checks in disposable tabs. Omit both flags for the private daemon acceptance suite. On agent-server use `--browser agent`, `--scripts /path/to/matching/browser/scripts`, `--binary /home/osso/.local/bin/browser-cli` and `--app /home/osso/.local/libexec/browser-agent/bin/browser`. The image probe requires `eval`, which is not available through `--browser agent`.
+Use `--diagnostics-only` for the HTTP and network failure checks in disposable tabs. Omit both flags for the private daemon acceptance suite. The screenshot tests use ImageMagick to check pixels. Add `--find-config /home/osso/.config` only to opt in to a live proxy search on the synthetic checkout page. On agent-server use `--browser agent`, `--scripts /path/to/matching/browser/scripts`, `--binary /home/osso/.local/bin/browser-cli` and `--app /home/osso/.local/libexec/browser-agent/bin/browser`. The image probe requires `eval`, which is not available through `--browser agent`.
 
 ## Backend capabilities
 

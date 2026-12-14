@@ -25,6 +25,8 @@ from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from uuid import uuid4
 
+import daemon_controls
+
 SOCKETS = {
     "browser": "browser/shared-tab.sock",
     "agent": "browser-agent/shared-tab.sock",
@@ -242,7 +244,11 @@ throw new Error('fixture-exception-{name}');
 
 @contextmanager
 def serve_pages():
+    from daemon_native import NATIVE_PAGE
+
     pages = {
+        **daemon_controls.PAGES,
+        "native.html": NATIVE_PAGE,
         "network-clean.html": '<!doctype html><title>Clean</title><p id="network-clean">Clean</p>',
         "failures.html": """<!doctype html><title>Failure fixture</title>
         <input type=file id=upload><script>
@@ -323,20 +329,24 @@ class Page:
         self.open_attempted = False
         self.calls = 0
 
-    def run(self, *args):
+    def run(self, *args, config_home=None):
         owned_path(self.socket.parent, stat.S_IFDIR, 0o022)
         require(
             owned_path(self.socket, stat.S_IFSOCK) == self.socket_id,
             "Seat socket changed",
         )
         self.calls += 1
+        env = self.env
+        if config_home is not None:
+            require(args == ("--json", "find", "Shipping address"), args)
+            env = {**env, "XDG_CONFIG_HOME": str(config_home)}
         return subprocess.run(
             [*self.command, *args],
             check=False,
-            env=self.env,
+            env=env,
             capture_output=True,
             encoding="utf-8",
-            timeout=8,
+            timeout=20 if config_home else 8,
         )
 
     def call(self, *args):
@@ -653,7 +663,9 @@ def check_diagnostics(page, other, backend):
     print("  HTTP 503, disconnect, sanitized URLs, clean second tab and navigation")
 
 
-def exercise(binary, backend, env, socket, failures, diagnostics_only):
+def exercise(binary, backend, env, socket, failures, args):
+    from daemon_native import check_native, check_screenshots
+
     with serve_pages() as (origin, requests, pending, release):
         primary, second = (Page(binary, backend, env, socket, origin) for _ in range(2))
         try:
@@ -665,7 +677,7 @@ def exercise(binary, backend, env, socket, failures, diagnostics_only):
                 second,
                 backend,
             )
-            if diagnostics_only:
+            if args.diagnostics_only:
                 return
             record_case(
                 failures,
@@ -688,9 +700,25 @@ def exercise(binary, backend, env, socket, failures, diagnostics_only):
                 pending,
                 release,
             )
+            record_case(
+                failures, "100 Edit controls", daemon_controls.check_dense, primary
+            )
+            record_case(
+                failures, "scope, diff and role", daemon_controls.check_scope, primary
+            )
+            if args.find_config:
+                record_case(
+                    failures,
+                    "synthetic semantic find",
+                    daemon_controls.check_find,
+                    primary,
+                    args.find_config,
+                )
+            record_case(failures, "native actions", check_native, primary)
+            record_case(failures, "screenshots", check_screenshots, primary)
         finally:
             for name, page in (("primary", primary), ("second", second)):
-                if page.open_attempted and not diagnostics_only:
+                if page.open_attempted and not args.diagnostics_only:
                     record_case(failures, f"close {name} session", page.close)
                     print(
                         f"  {name}: {page.calls} CLI commands including checks and cleanup"
@@ -702,6 +730,7 @@ def main():
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--browser", choices=tuple(SOCKETS), required=True)
     parser.add_argument("--diagnostics-only", action="store_true")
+    parser.add_argument("--find-config", type=Path)
     parser.add_argument("--xdg-runtime-dir", type=Path, required=True)
     parser.add_argument("--xdg-state-home", type=Path, required=True)
     args = parser.parse_args()
@@ -715,7 +744,7 @@ def main():
 
     failures = []
     try:
-        exercise(binary, args.browser, env, socket, failures, args.diagnostics_only)
+        exercise(binary, args.browser, env, socket, failures, args)
     finally:
         record_case(
             failures,
