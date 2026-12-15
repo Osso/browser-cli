@@ -170,6 +170,11 @@ def owned_path(path, file_type, forbidden_permissions=0):
 
 
 def desktop_metadata(runtime, state):
+    """Identify the live sockets and session stores without reading them.
+
+    Other agents may add bindings to the live stores meanwhile, so the store
+    directories' mtimes are not compared; `leaked_bindings` checks this run's.
+    """
     paths = [runtime / relative for relative in SOCKETS.values()]
     paths += [state / relative for relative in STORES]
     result = {}
@@ -179,8 +184,25 @@ def desktop_metadata(runtime, state):
         except FileNotFoundError:
             result[path] = None
         else:
-            result[path] = (info.st_dev, info.st_ino, info.st_mode, info.st_mtime_ns)
+            result[path] = (info.st_dev, info.st_ino, info.st_mode)
     return result
+
+
+def leaked_bindings(state, sessions):
+    # SessionStore names each binding file by the hex bytes of its session key.
+    return [
+        path
+        for store in STORES
+        for session in sessions
+        if (path := state / store / session.encode().hex()).exists()
+    ]
+
+
+def check_desktop_untouched(desktop, before, sessions):
+    after = desktop_metadata(*desktop)
+    changed = [path for path in before if after[path] != before[path]]
+    leaked = leaked_bindings(desktop[1], sessions)
+    require(not changed and not leaked, f"Desktop changed: {changed}, {leaked}")
 
 
 def private_environment(args, desktop, desktop_before):
@@ -713,7 +735,7 @@ def check_diagnostics(page, other, backend, tls):
     )
 
 
-def exercise(binary, backend, env, socket, failures, args):
+def exercise(binary, backend, env, socket, failures, args, sessions):
     from daemon_native import check_native, check_screenshots, check_viewport
 
     with (
@@ -721,6 +743,7 @@ def exercise(binary, backend, env, socket, failures, args):
         serve_pages(tls) as (origin, requests, pending, release),
     ):
         primary, second = (Page(binary, backend, env, socket, origin) for _ in range(2))
+        sessions += [primary.session, second.session]
         try:
             record_case(
                 failures,
@@ -810,16 +833,17 @@ def main():
     except (OSError, ValueError) as error:
         parser.error(str(error))
 
-    failures = []
+    failures, sessions = [], []
     try:
-        exercise(binary, args.browser, env, socket, failures, args)
+        exercise(binary, args.browser, env, socket, failures, args, sessions)
     finally:
         record_case(
             failures,
-            "desktop socket and session-store metadata unchanged",
-            lambda: require(
-                desktop_metadata(*desktop) == before, "Desktop metadata changed"
-            ),
+            "desktop sockets unchanged and no fixture binding in desktop stores",
+            check_desktop_untouched,
+            desktop,
+            before,
+            sessions,
         )
     if failures:
         raise SystemExit(f"{args.browser}: {len(failures)} failed checks")
