@@ -106,6 +106,8 @@ class Signer:
         script.write_text(SIGNER)
         script.chmod(0o700)
         self.mode("valid")
+        # stdout and stderr of every CLI command, scanned for tokens at the end.
+        self.outputs = []
 
     def mode(self, mode):
         (self.home / "mode").write_text(mode)
@@ -202,7 +204,7 @@ def private_bus(seat):
 def cli(seat, args, signer, *command):
     env = {name: seat.env[name] for name in ("XDG_RUNTIME_DIR", "XDG_STATE_HOME")}
     env["PATH"] = str(signer.home)
-    return subprocess.run(
+    result = subprocess.run(
         [args.binary, "--browser", "browser", "--session", "picker", *command],
         check=False,
         env=env,
@@ -210,6 +212,8 @@ def cli(seat, args, signer, *command):
         text=True,
         timeout=30,
     )
+    signer.outputs += [result.stdout, result.stderr]
+    return result
 
 
 def leaked(signer, outputs, roots):
@@ -350,7 +354,8 @@ def main():
             require(opened.returncode == 0, opened.stderr)
             refused = cli(seat, args, signer, "attach", "#f")
             require(
-                refused.stderr == "Error: Browser pick_files: unavailable\n",
+                (refused.returncode, refused.stderr)
+                == (1, "Error: Browser pick_files: unavailable\n"),
                 f"unpinned: {refused}",
             )
             require(
@@ -366,12 +371,14 @@ def main():
             pin.write_text(signer.pin)
             listed = cli(seat, args, signer, "capabilities").stdout.splitlines()
             require("attach" in listed, f"attach not advertised with a pin: {listed}")
-            outputs = run_cases(seat, args, signer, portal, origin)
+            run_cases(seat, args, signer, portal, origin)
             print(
                 "PASS signed picker: valid, replayed, reused nonce, wrong key, time window, "
                 "other tab or field, refused signature, portal cancel and recovery"
             )
-            found = leaked(signer, outputs, [seat.out, seat.env["XDG_RUNTIME_DIR"]])
+            found = leaked(
+                signer, signer.outputs, [seat.out, seat.env["XDG_RUNTIME_DIR"]]
+            )
             require(not found, f"token leaked: {found}")
             print(
                 f"PASS {len(signer.tokens())} tokens absent from CLI output, argv and seat files"
