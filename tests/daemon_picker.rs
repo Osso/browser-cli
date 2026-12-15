@@ -147,6 +147,10 @@ fn request(command: &str, argument: Value) -> Value {
     json!({"command": command, "tab": 9, "instance": "i1", "argument": argument})
 }
 
+fn rejection(reason: &str) -> Value {
+    json!({"ok": false, "error": reason})
+}
+
 fn text_result(result: &str) -> Value {
     json!({"ok": true, "result": result})
 }
@@ -332,15 +336,37 @@ async fn rejects_invalid_receipts_after_approval_without_attaching() {
             text_result(r#"{"files":["g1",7],"expiresInMs":30000}"#),
         ),
         ("zero expiry", picked_grants(0)),
+        (
+            "unknown reason",
+            json!({"ok": false, "error": "pcap1.leaked"}),
+        ),
+        (
+            "wrong key",
+            rejection("invalid signature for pinned Pi server"),
+        ),
+        ("expired", rejection("invalid capability time window")),
+        ("before start", rejection("capability predates Browser")),
+        ("other operation", rejection("picker operation mismatch")),
+        ("replayed nonce", rejection("capability nonce already used")),
+        ("portal cancel", rejection("denied")),
     ];
     for (case, receipt) in cases {
+        let reason = receipt["error"].as_str().map(str::to_owned);
         let output = daemon
             .run(ATTACH, async {
                 let mut stream = daemon.approve(receipt).await;
                 expect_no_request(&mut stream, case).await;
             })
             .await;
-        assert_attach_failed(&output);
+        let stderr = assert_attach_failed(&output);
+        let expected = match reason.as_deref() {
+            Some("pcap1.leaked") | None => "Error: Browser command failed\n".to_owned(),
+            Some("unavailable") => "Error: Browser approve_pick: unavailable\n".to_owned(),
+            Some(reason) => format!("Error: Browser approve_pick: {reason}\n"),
+        };
+        if reason.is_some() {
+            assert_eq!(stderr, expected, "{case}");
+        }
         assert!(daemon.take_signed_args().is_some(), "{case}: not signed");
         daemon.assert_no_new_connection().await;
     }

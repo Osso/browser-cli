@@ -762,6 +762,17 @@ fn response_result(command: &str, response: Response) -> Result<serde_json::Valu
             | "stale reference" | "document changed" | "unavailable" => {
                 bail!("Browser {command}: {reason}")
             }
+            // Fixed capability-rule names from Browser's token verifier; never token bytes.
+            "invalid signature for pinned Pi server"
+            | "invalid capability time window"
+            | "capability predates Browser"
+            | "picker operation mismatch"
+            | "capability nonce already used"
+            | "denied"
+                if command == "approve_pick" =>
+            {
+                bail!("Browser {command}: {reason}")
+            }
             _ => (),
         }
     }
