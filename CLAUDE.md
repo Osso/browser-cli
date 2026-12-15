@@ -1,22 +1,33 @@
 # browser-cli
 
-Rust CLI for browser automation via Chromium CDP or explicit WPE WebDriver.
+Rust CLI for browser automation. Backends: the Browser daemons (`--browser browser`, the compiled default, and `--browser agent`), Chromium CDP (`--browser chromium`) and WPE WebDriver (`--browser wpe`). Backend selection, signing and attach rules are in `README.md` and `docs/specs/agent-automation.md`.
 
 ## Structure
 
 ```
 src/
-  main.rs       - CLI arguments and command dispatch
-  broker.rs     - credential-free Secrets Broker socket client
-  cdp.rs        - CDP target discovery and browser interaction
-  commands.rs   - direct browser command handlers
-  tab_target.rs - --tab/--session selection and session-to-tab store
-  wpe.rs        - local W3C WebDriver transport and named WPE sessions
+  main.rs         - CLI arguments, backend selection and command dispatch
+  shared.rs       - Browser/Agent daemon socket client (one signed request per command)
+  shared/signing.rs - per-request token from `pi server capability sign --verifier browser`
+  capabilities.rs - capabilities output per backend
+  broker.rs       - credential-free Secrets Broker socket client
+  cdp.rs          - CDP target discovery and browser interaction
+  commands.rs     - direct browser command handlers (commands/action.* for actions)
+  snapshot.rs, controls.rs, find.rs - snapshots, control refs, semantic find
+  wait.rs, runtime.rs, failures.rs, screenshot.rs - waits, console/exceptions, failed requests, screenshots
+  tab_target.rs   - --tab/--session selection and session-to-tab store
+  wpe.rs          - local W3C WebDriver transport and named WPE sessions
 ```
+
+## Browser daemons
+
+- Every `browser`/`agent` request carries a single-use Pi capability token. The CLI never holds a key; never put a token in argv, env, logs or output. Pi signs only when the session's browser-use flag is on (remote sessions also need a per-origin grant).
+- `attach` sends absolute paths; the daemon reads them in its own host file view. No picker, never submit the form.
+- Daemon errors are relayed verbatim. Never fall back to Chromium or to another tab.
 
 Broker integration is deliberately credential-free: browser-cli sends only a named scope and active CDP target ID to Secrets Broker.
 
-## Architecture
+## Chromium CDP
 
 - Connects to Chrome via CDP HTTP endpoint (`/json`) to discover targets
 - Auto-start launches no startup URL and refuses a `--user-data-dir` profile that a running Chromium browser process already uses; a second launch would only forward to the live browser, open a tab, and never enable the debug port
@@ -69,17 +80,18 @@ Key CDP methods used:
 
 ## Deployment
 
-`./deploy.sh` builds the release binary, installs `$HOME/.cargo/bin/browser-cli`, and verifies the installed hash matches the build artifact.
+`./deploy.sh` builds the release binary, installs `$HOME/.cargo/bin/browser-cli`, and verifies the installed hash matches the build artifact. On agent-server, set `BROWSER_CLI_INSTALL_DIR=/home/osso/.local/bin`.
 
 ## Adding a new command
 
 1. Add variant to `Command` enum with clap attributes
 2. Add match arm in `main()` function
 3. Use `CdpConnection::send()` for CDP methods or `cdp.eval()` for JS execution
+4. For `browser`/`agent`, send it through `shared.rs` and map its daemon operation in `capabilities.rs` (listed only when the daemon advertises it)
 
 ## Prerequisites
 
-Chrome must run with `--remote-debugging-port=9222`
+`--browser chromium` needs Chrome with `--remote-debugging-port=9222`. `browser`/`agent` need the Browser daemon socket under `$XDG_RUNTIME_DIR` and a Pi session with browser use on.
 
 ## Build
 
