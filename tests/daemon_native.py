@@ -1,6 +1,7 @@
 """Native action and screenshot cases for the private daemon page fixture."""
 
 import subprocess
+import time
 from pathlib import Path
 from struct import unpack_from
 from tempfile import TemporaryDirectory
@@ -108,15 +109,19 @@ def check_native(page):
     page.call("click", shadow)
     page.text("#actions", "Actions: frame, shadow")
 
-    page.text("#scroll", "Scroll: 0,0")
+    # A reference click may scroll its target into view; measure from where it left the page.
+    time.sleep(0.3)
+    x, y = map(
+        int, page.call("get", "text", "#scroll").removeprefix("Scroll: ").split(",")
+    )
     for direction, distance, position in (
-        ("down", "180", "0,180"),
-        ("right", "140", "140,180"),
-        ("up", "180", "140,0"),
-        ("left", "140", "0,0"),
+        ("down", "180", (x, y + 180)),
+        ("right", "140", (x + 140, y + 180)),
+        ("up", "180", (x + 140, y)),
+        ("left", "140", (x, y)),
     ):
         page.call("scroll", direction, distance)
-        expected = f"Scroll: {position}"
+        expected = "Scroll: {},{}".format(*position)
         # The wait only bounds the position poll; the text check reports the position.
         page.run("wait", "--text", expected, "--timeout-ms", "2500")
         page.text("#scroll", expected)
