@@ -78,6 +78,7 @@ fn stale_lock_from_a_dead_process_is_not_a_holder() {
     symlink("aso-2147483647", profile.join("SingletonLock")).unwrap();
 
     assert_eq!(profile_holder_pid(&profile), None);
+    std::fs::remove_dir_all(profile).expect("remove test runtime directory");
 }
 
 #[test]
