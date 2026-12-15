@@ -2,11 +2,13 @@
 
 Private-seat tests pin the dummy key in the seat's profile and put the stand-in
 first on the CLI's PATH, so they never use the real pi server key. Each mode
-models one Browser verifier rule; tokens go to stdout only.
+models one Browser verifier rule; tokens go to stdout only. The stand-in runs
+with the test's own interpreter, which must provide `cryptography`.
 """
 
 import base64
 import hashlib
+import sys
 from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
@@ -19,7 +21,7 @@ PIN_PATHS = {
     "agent": "browser-agent/signed-picker-pin.txt",
 }
 
-SCRIPT = r"""#!/usr/bin/python -B
+SCRIPT = r"""#!PYTHON -B
 import base64, hashlib, json, os, sys, time
 from pathlib import Path
 from cryptography.hazmat.primitives import serialization
@@ -65,7 +67,7 @@ if mode == "valid":
     saved = json.loads(last.read_text()) if last.exists() else {}
     last.write_text(json.dumps({**saved, op["command"]: token}))
 print(token)
-""".replace("HOST", HOST)
+""".replace("HOST", HOST).replace("PYTHON", sys.executable)
 
 
 class Signer:
