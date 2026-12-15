@@ -59,7 +59,11 @@ def desktop_focus(seat):
     stores = sorted(Path(seat.env["XDG_DATA_HOME"]).glob("*/session.sqlite"))
     assert len(stores) == 1, stores
     windows = read_session(stores[0].parent)["windows"]
-    active = [(w["active_panel"], w["active_tab"]) for w in windows]
+    # A hidden agent panel's own active tab may move to a remaining agent tab.
+    active = [
+        (w["active_panel"], w["active_tab"], [p["hidden"] for p in w["panels"]])
+        for w in windows
+    ]
     tabs = {tab["id"] for w in windows for tab in w["tabs"]}
     return window and window["id"], active, tabs
 
@@ -84,7 +88,8 @@ def check_close_focus(seat, args):
         closed = next(int(t["id"]) for t in json.loads(closing) if t["selected"])
         time.sleep(1)
         window, active, tabs = desktop_focus(seat)
-        assert closed in tabs and closed not in {tab for _, tab in active}, (
+        assert window is not None, "No focused private window"
+        assert closed in tabs and closed not in {a[1] for a in active}, (
             closed,
             active,
         )
