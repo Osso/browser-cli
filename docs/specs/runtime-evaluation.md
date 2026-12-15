@@ -1,6 +1,6 @@
 # Runtime evaluation
 
-`CdpConnection::eval` in `src/cdp.rs` evaluates JavaScript through CDP. See [CDP communication](../../CLAUDE.md#cdp-communication) for the connection API.
+`CdpConnection::eval` in `src/cdp.rs` evaluates JavaScript through CDP. See [CDP communication](../../AGENTS.md#cdp-communication) for the connection API.
 
 ## Browser daemon
 
@@ -16,7 +16,7 @@
 
 ## How it works
 
-- [CDP communication](../../CLAUDE.md#cdp-communication)
+- [CDP communication](../../AGENTS.md#cdp-communication)
 
 ## Implementation inventory
 

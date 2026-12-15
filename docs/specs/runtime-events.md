@@ -20,7 +20,7 @@
 ## How it works
 
 - [Backend selection and shared daemon](../../README.md#shared-browser-daemon)
-- [CDP communication](../../CLAUDE.md#cdp-communication)
+- [CDP communication](../../AGENTS.md#cdp-communication)
 
 ## Implementation inventory
 
