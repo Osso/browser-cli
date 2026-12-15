@@ -32,9 +32,9 @@ Unchecked items still need acceptance evidence on one or more backends. Use `bro
 
 ### P3 — Diagnose a page from its own tab
 
-- [ ] **Browser dependency: error console.** `runtime console` must include page console messages, including `console.error`. `runtime exceptions` must report uncaught JavaScript errors. An error during initial page load must be readable after `open` without reloading or repeating the action.
+- [x] **Browser dependency: error console.** `runtime console` must include page console messages, including `console.error`. `runtime exceptions` must report uncaught JavaScript errors. An error during initial page load must be readable after `open` without reloading or repeating the action.
 - [ ] On both `--browser browser` and `--browser agent`, use the selected tab and instance for `runtime_console` and `runtime_exceptions`. Return a JSON array for the current document only. Use `[]` for available capture with no events and an explicit error when capture is unavailable. Never mix events from other tabs, private windows or the previous document.
-- [ ] Report console `type` and `text`, or exception `message`, plus `url`, `lineNumber` and `columnNumber` when available. Support machine-readable output.
+- [x] Report console `type` and `text`, or exception `message`, plus `url`, `lineNumber` and `columnNumber` when available. Support machine-readable output.
 - [x] `failed-requests` distinguishes HTTP status ≥400, network or TLS failure, and unavailable status data. Exclude headers, bodies, URL user information, query strings and fragments. Daemons return current-document events. Chromium listens for new main-document HTTP events during a bounded `--wait-ms` interval.
 - [ ] Support element screenshots, lossless output, adjustable JPEG quality and annotations that correspond to snapshot references.
 
@@ -100,7 +100,7 @@ WPE WebKit. The running desktop executable differed, but contained the same
 
 ## Known gaps (current cycle)
 
-- [ ] Prove the agreed shared-tab error-console contract on both browser builds with the installed CLI. Start this dependency in parallel with P0; it need not wait for P3.
+- [x] Prove the agreed shared-tab error-console contract on both browser builds with the installed CLI. Verified on 2026-12-15 with Browser `519c71e`; see [runtime events](runtime-events.md#known-gaps-current-cycle). The explicit unavailable-capture error on a real view remains open.
 - [x] Turn the private-seat survey cases into regression tests alongside each change. Record wrong-target actions, false successes, controls found, output bytes and commands per workflow.
 
 ## Out of scope
