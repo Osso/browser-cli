@@ -58,12 +58,13 @@ if mode == "other_tab":
     op["tab"] = str(int(op["tab"]) + 1)
 if mode == "other_field":
     op["field"] = "file (multiple)"
-issued = int(time.time() * 1000) + {"future": 10_000, "expired": -120_000}.get(mode, 0)
+issued = int(time.time() * 1000) + {"future": 10_000, "before_start": -120_000}.get(mode, 0)
+lifetime = 120_000 if mode == "long_window" else 60_000
 payload = json.dumps({
     "v": 1, "host": "HOST", "fingerprint": (home / "fingerprint").read_text(),
     "verifier": "browser", "capability": "picker", "sessionId": "s1",
     "sessionName": "Fixture", "rootRef": "HOST/s1", "op": op, "nonce": nonce,
-    "issuedAtMs": issued, "expiresAtMs": issued + 60_000,
+    "issuedAtMs": issued, "expiresAtMs": issued + lifetime,
 }).encode()
 pem = (home / ("wrong.pem" if mode == "wrong_key" else "key.pem")).read_bytes()
 key = serialization.load_pem_private_key(pem, None)
@@ -212,17 +213,24 @@ def cli(seat, args, signer, *command):
 
 
 def leaked(signer, outputs, roots):
-    """Every place that must never contain a token or its signature."""
+    """Locations (never token text) that contain a dummy token or its signature.
+
+    The stand-in signer keeps its dummy-key tokens in its own private temporary
+    directory, outside the scanned roots, only so this scan knows what to look for.
+    """
     secrets = [
         part for token in signer.tokens() for part in (token, token.split(".")[2])
     ]
     texts = [*outputs, *signer.calls()]
-    found = [s for s in secrets for text in texts if s in text]
+    found = [
+        f"output {i}" for i, text in enumerate(texts) if any(s in text for s in secrets)
+    ]
     for root in roots:
         for path in Path(root).rglob("*"):
             if path.is_file() and not path.is_symlink():
                 data = path.read_bytes()
-                found += [f"{s[:12]}… in {path}" for s in secrets if s.encode() in data]
+                if any(s.encode() in data for s in secrets):
+                    found.append(str(path))
     return found
 
 
@@ -282,10 +290,11 @@ def run_cases(seat, args, signer, portal, origin):
         ("other signing key", "wrong_key", "invalid signature for pinned Pi server"),
         ("token issued in the future", "future", "invalid capability time window"),
         (
-            "expired token",
-            "expired",
-            ("invalid capability time window", "capability predates Browser"),
+            "token issued before Browser started",
+            "before_start",
+            "capability predates Browser",
         ),
+        ("lifetime over 60 s", "long_window", "invalid capability time window"),
         ("token for another tab", "other_tab", "picker operation mismatch"),
         ("token for another field", "other_field", "picker operation mismatch"),
     ):
