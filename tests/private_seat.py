@@ -10,9 +10,11 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from dummy_signer import Signer, cli_env
+
 
 def call(seat, args, *command):
-    env = {name: seat.env[name] for name in ("XDG_RUNTIME_DIR", "XDG_STATE_HOME")}
+    env = cli_env(seat, seat.signer)
     if command[0] != "--session":
         command = ("--session", "fixture", *command)
     result = subprocess.run(
@@ -32,7 +34,10 @@ def call(seat, args, *command):
 def launch(args):
     from seat import Seat
 
-    with tempfile.TemporaryDirectory(prefix="private-bcli-") as directory:
+    with (
+        tempfile.TemporaryDirectory(prefix="private-bcli-") as directory,
+        tempfile.TemporaryDirectory(prefix="private-bcli-signer-") as signer_home,
+    ):
         out = Path(directory)
         with Seat(
             [str(args.app)],
@@ -48,6 +53,8 @@ def launch(args):
                 if not seat.alive() or time.monotonic() >= deadline:
                     raise RuntimeError(f"Private {service} did not start")
                 time.sleep(0.1)
+            seat.signer = Signer(Path(signer_home))
+            seat.signer.pin(seat.env["XDG_CONFIG_HOME"], args.browser)
             yield seat
 
 
@@ -205,6 +212,8 @@ def main():
                 seat.env["XDG_RUNTIME_DIR"],
                 "--xdg-state-home",
                 seat.env["XDG_STATE_HOME"],
+                "--signer-dir",
+                seat.signer.home,
             ],
             env=seat.env,
             check=True,

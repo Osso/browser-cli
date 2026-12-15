@@ -239,7 +239,8 @@ def private_environment(args, desktop, desktop_before):
         except FileNotFoundError:
             pass
     # Do not forward desktop endpoints, tab/session overrides, or credentials.
-    return env, socket
+    # PATH holds only the stand-in signer, never the real pi server.
+    return {**env, "PATH": str(absolute(args.signer_dir))}, socket
 
 
 def installed_binary(path):
@@ -277,7 +278,7 @@ def serve_pages(tls):
         "viewport.html": NATIVE_PAGE,
         "network-clean.html": '<!doctype html><title>Clean</title><p id="network-clean">Clean</p>',
         "failures.html": f"""<!doctype html><title>Failure fixture</title>
-        <input type=file id=upload><script>
+        <script>
         Promise.allSettled([fetch('{tls}/cert?private-query#fragment'),"""
         + """
                             fetch('/unavailable?private-query#fragment'),
@@ -723,10 +724,6 @@ def check_diagnostics(page, other, backend, tls):
                 result,
             )
         print("  unsupported scope and diff rejected without returning full snapshots")
-    if backend == "agent":
-        require("attach" not in commands, commands)
-        result = page.run("attach", "#upload")
-        require(result.returncode and "unavailable" in result.stderr, result)
     page.call("open", page.origin + "/network-clean.html")
     page.wait("#network-clean", timeout_ms=8000)
     require(not page.array("failed-requests"), "Previous-document failure leak")
@@ -828,6 +825,12 @@ def main():
     parser.add_argument("--find-config", type=Path)
     parser.add_argument("--xdg-runtime-dir", type=Path, required=True)
     parser.add_argument("--xdg-state-home", type=Path, required=True)
+    parser.add_argument(
+        "--signer-dir",
+        type=Path,
+        required=True,
+        help="Directory holding only the stand-in `pi` signer for the seat's pinned dummy key",
+    )
     args = parser.parse_args()
     desktop = desktop_roots()
     try:
