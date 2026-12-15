@@ -19,11 +19,13 @@ VERIFIED on 2026-12-15 with Browser `0daf2e6` (aso desktop SHA-256 prefix `f70a0
 
 ### P1 — Find and reuse the right control
 
-- [ ] Include labeled text fields, text areas, selects, checkboxes, radio buttons, links, buttons and equivalent interactive roles in `snapshot -ic`. Report accessible names and relevant states such as checked, selected, disabled and read-only.
-- [ ] Show short actionable references with enough context to distinguish repeated labels, for example `@e2 button "Edit" in "Item B"`. Support selection by role and name as well as CSS.
-- [ ] A reference must identify the original element in the selected tab and document. After inserting a row, `click @e2` must still target B or fail as stale, never click A. Reject detached, replaced and previous-document references.
-- [ ] Support subtree snapshots, search with context and differences from the previous snapshot of the same document. Never compare unrelated tabs or documents. Require advertised `snapshot_refs` before daemon scope, diff or semantic search. Do not report an unfiltered legacy snapshot as a scoped result or a diff.
-- [ ] For semantic search such as `browser-cli find "Shipping address"`, reuse `proxy/explore` (CLIProxyAPI model ID `explore`). The proxy owns model selection and fallback. Return matches with page context and actionable references; searching must not activate a control.
+- [x] Include labeled text fields, text areas, selects, checkboxes, radio buttons, links, buttons and equivalent interactive roles in `snapshot -ic`. Report accessible names and relevant states such as checked, selected, disabled and read-only.
+- [x] Show short actionable references with enough context to distinguish repeated labels, for example `@e2 button "Edit" in "Item B"`. Support selection by role and name as well as CSS.
+- [x] A reference must identify the original element in the selected tab and document. After inserting a row, `click @e2` must still target B or fail as stale, never click A. Reject detached, replaced and previous-document references.
+- [x] Support subtree snapshots, search with context and differences from the previous snapshot of the same document. Never compare unrelated tabs or documents. Require advertised `snapshot_refs` before daemon scope, diff or semantic search. Do not report an unfiltered legacy snapshot as a scoped result or a diff.
+- [x] For semantic search such as `browser-cli find "Shipping address"`, reuse `proxy/explore` (CLIProxyAPI model ID `explore`). The proxy owns model selection and fallback. Return matches with page context and actionable references; searching must not activate a control.
+
+VERIFIED on 2026-12-15 with Browser `6f999cf` (aso desktop SHA-256 prefix `aeeb094e`, agent-server Agent `a7e6e90a`), installed CLI `19f900a` and the private-seat suite at `503e44c`, then by an independent verifier. On both hosts `snapshot -ic` reported the six control kinds with names and checked, selected, disabled and read-only states. Repeated Edit references carried their row context and still hit B after a row insertion; replaced and previous-document references failed. All 100 Edit rows had distinct references (7,994 and 8,094 JSON bytes), and Item 073 was clicked in two commands; the verifier also clicked Item 100. Scope returned only the two scoped buttons, an unchanged diff was `[]`, and after a role/name click the diff reported only the changed row. A diff in another tab or after navigation failed without output. [Semantic find](semantic-find.md) was verified on both daemons.
 
 ### P2 — Complete common workflows without scripts
 
@@ -35,7 +37,8 @@ VERIFIED on 2026-12-15 with Browser `0daf2e6` (aso desktop SHA-256 prefix `f70a0
 ### P3 — Diagnose a page from its own tab
 
 - [x] **Browser dependency: error console.** `runtime console` must include page console messages, including `console.error`. `runtime exceptions` must report uncaught JavaScript errors. An error during initial page load must be readable after `open` without reloading or repeating the action.
-- [ ] On both `--browser browser` and `--browser agent`, use the selected tab and instance for `runtime_console` and `runtime_exceptions`. Return a JSON array for the current document only. Use `[]` for available capture with no events and an explicit error when capture is unavailable. Never mix events from other tabs, private windows or the previous document.
+- [x] On both `--browser browser` and `--browser agent`, use the selected tab and instance for `runtime_console` and `runtime_exceptions`. Return a JSON array for the current document only. Use `[]` for available capture with no events and an explicit error when capture is unavailable. Never mix events from other tabs, private windows or the previous document.
+  Verified on both daemon builds; see [runtime events](runtime-events.md).
 - [x] Report console `type` and `text`, or exception `message`, plus `url`, `lineNumber` and `columnNumber` when available. Support machine-readable output.
 - [x] `failed-requests` distinguishes HTTP status ≥400, network or TLS failure, and unavailable status data. Exclude headers, bodies, URL user information, query strings and fragments. Daemons return current-document events. Chromium listens for new main-document HTTP events during a bounded `--wait-ms` interval.
 - [ ] Support element screenshots, lossless output, adjustable JPEG quality and annotations that correspond to snapshot references.
