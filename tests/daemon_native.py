@@ -11,6 +11,50 @@ CAPTURE_WIDTH, CAPTURE_HEIGHT = 144, 48
 GREEN = bytes((40, 112, 72))
 BLUE = bytes((64, 80, 160))
 WHITE = bytes((255, 255, 255))
+OUTLINE = bytes((255, 0, 0))
+INK = bytes((0, 0, 0))
+# Browser draws daemon labels with font8x8 0.3.1 BASIC_LEGACY glyphs (bit 0 is the
+# leftmost pixel). Reference characters only: '@', base-36 digits and '.'.
+GLYPHS = {
+    "@": "3e637b7b7b031e00",
+    ".": "00000000000c0c00",
+    "0": "3e63737b6f673e00",
+    "1": "0c0e0c0c0c0c3f00",
+    "2": "1e33301c06333f00",
+    "3": "1e33301c30331e00",
+    "4": "383c36337f307800",
+    "5": "3f031f3030331e00",
+    "6": "1c06031f33331e00",
+    "7": "3f3330180c0c0c00",
+    "8": "1e33331e33331e00",
+    "9": "1e33333e30180e00",
+    "a": "00001e303e336e00",
+    "b": "0706063e66663b00",
+    "c": "00001e3303331e00",
+    "d": "3830303e33336e00",
+    "e": "00001e333f031e00",
+    "f": "1c36060f06060f00",
+    "g": "00006e33333e301f",
+    "h": "0706366e66666700",
+    "i": "0c000e0c0c0c1e00",
+    "j": "300030303033331e",
+    "k": "070666361e366700",
+    "l": "0e0c0c0c0c0c1e00",
+    "m": "0000337f7f6b6300",
+    "n": "00001f3333333300",
+    "o": "00001e3333331e00",
+    "p": "00003b66663e060f",
+    "q": "00006e33333e3078",
+    "r": "00003b6e66060f00",
+    "s": "00003e031e301f00",
+    "t": "080c3e0c0c2c1800",
+    "u": "0000333333336e00",
+    "v": "00003333331e0c00",
+    "w": "0000636b7f7f3600",
+    "x": "000063361c366300",
+    "y": "00003333333e301f",
+    "z": "00003f190c263f00",
+}
 
 NATIVE_PAGE = (
     f"""<!doctype html><title>Native actions</title>
@@ -163,6 +207,32 @@ def pixel(rows, x, y):
     return rows[y][3 * x : 3 * x + 3]
 
 
+def annotate(rows, ref):
+    """Draw the expected outline and reference label of the capture button."""
+    rows = [bytearray(row) for row in rows]
+
+    def put(x, y, color):
+        rows[y][3 * x : 3 * x + 3] = color
+
+    right, bottom = CAPTURE_X + CAPTURE_WIDTH - 1, CAPTURE_Y + CAPTURE_HEIGHT - 1
+    for x in range(CAPTURE_X, right + 1):
+        put(x, CAPTURE_Y, OUTLINE)
+        put(x, bottom, OUTLINE)
+    for y in range(CAPTURE_Y, bottom + 1):
+        put(CAPTURE_X, y, OUTLINE)
+        put(right, y, OUTLINE)
+    top = CAPTURE_Y - 12
+    for y in range(top, CAPTURE_Y):
+        for x in range(CAPTURE_X, CAPTURE_X + 9 * len(ref) + 3):
+            put(x, y, WHITE)
+    for index, char in enumerate(ref):
+        for row, bits in enumerate(bytes.fromhex(GLYPHS[char])):
+            for bit in range(8):
+                if bits >> bit & 1:
+                    put(CAPTURE_X + 2 + 9 * index + bit, top + 2 + row, INK)
+    return rows
+
+
 def check_viewport(page):
     from daemon_page import require
 
@@ -208,6 +278,11 @@ def check_screenshots(page):
         )
 
         plain_size, plain = capture_png(page, directory, "plain")
+        crop = slice(3 * CAPTURE_X, 3 * (CAPTURE_X + CAPTURE_WIDTH))
+        require(
+            element == [row[crop] for row in plain[CAPTURE_Y:][:CAPTURE_HEIGHT]],
+            "Element crop differs from its viewport pixels",
+        )
         annotated_size, annotated = capture_png(
             page, directory, "annotated", "--annotate"
         )
@@ -218,9 +293,10 @@ def check_screenshots(page):
         # The capture button is the only control in this part of the viewport.
         right = 3 * (CAPTURE_X + CAPTURE_WIDTH + 32)
         bottom = CAPTURE_Y + CAPTURE_HEIGHT + 16
+        expected = annotate(plain, ref)
         require(
-            any(plain[y][:right] != annotated[y][:right] for y in range(bottom)),
-            f"No annotation effect near {ref}",
+            all(expected[y][:right] == annotated[y][:right] for y in range(bottom)),
+            f"Annotation near the capture button is not the outline and label {ref}",
         )
 
         after_size, after = capture_png(page, directory, "after")
