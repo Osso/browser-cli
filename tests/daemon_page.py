@@ -630,6 +630,19 @@ def check_waits(page, pending, release):
     page.text("#ready-state", "Enabled")
 
 
+def check_settled_title(page):
+    """After `open` returns, URL and title must already describe the new document."""
+    page.open("controls.html")
+    url = f"{page.origin}/clean.html"
+    page.call("open", url)  # The server delays this document by 0.65 s.
+    url_now, title_now = page.call("get", "url"), page.call("get", "title")
+    require(
+        (url_now, title_now) == (url, "Clean fixture"),
+        f"Unsettled after open: {url_now!r} with title {title_now!r}",
+    )
+    page.text("#clean-loaded", "Clean document")
+
+
 def record_case(failures, name, action, *args):
     try:
         action(*args)
@@ -744,6 +757,9 @@ def exercise(binary, backend, env, socket, failures, args):
                 failures, "repeated Edit and stale references", check_edits, primary
             )
             record_case(failures, "blocked actions and counts", check_blocked, primary)
+            record_case(
+                failures, "settled title after open", check_settled_title, primary
+            )
             record_case(
                 failures,
                 "wait predicates and timeouts",
