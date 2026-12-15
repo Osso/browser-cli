@@ -67,6 +67,8 @@ byId('preview').onclick = () => show('hover', 'Preview: clicked');
 function reportScroll() { show('scroll', `Scroll: ${scrollX},${scrollY}`); }
 function reportViewport() { show('viewport', `${innerWidth}x${innerHeight}`); }
 addEventListener('scroll', reportScroll);
+// Hidden daemon views move but dispatch no scroll events; poll the position instead.
+setInterval(reportScroll, 100);
 addEventListener('resize', reportViewport);
 reportScroll();
 reportViewport();
@@ -115,7 +117,7 @@ def check_native(page):
     ):
         page.call("scroll", direction, distance)
         expected = f"Scroll: {position}"
-        # The wait only bounds async scroll events; the text check reports the position.
+        # The wait only bounds the position poll; the text check reports the position.
         page.run("wait", "--text", expected, "--timeout-ms", "2500")
         page.text("#scroll", expected)
 
