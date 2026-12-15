@@ -9,11 +9,13 @@ Unchecked items still need acceptance evidence on one or more backends. Use `bro
 
 ### P0 — Trust actions and waits
 
-- [ ] Resolve one target before an action. Report ambiguous matches. Never select the first match silently.
-- [ ] Wait up to a bounded deadline for the target to be ready. For clicks, require a visible, stable, enabled target that receives the pointer event. Do not click an overlay. For input, require an editable control. Report the failed condition and exit nonzero if it persists.
-- [ ] Distinguish existence from visibility and readiness. A hidden match cannot satisfy a visible wait. Support waits for text, URL and load state. A timeout or unsupported condition must never return success, including on Chromium.
+- [x] Resolve one target before an action. Report ambiguous matches. Never select the first match silently.
+- [x] Wait up to a bounded deadline for the target to be ready. For clicks, require a visible, stable, enabled target that receives the pointer event. Do not click an overlay. For input, require an editable control. Report the failed condition and exit nonzero if it persists.
+- [x] Distinguish existence from visibility and readiness. A hidden match cannot satisfy a visible wait. Support waits for text, URL and load state. A timeout or unsupported condition must never return success, including on Chromium.
 - [x] Distinguish a navigation request from arrival. A delayed navigation must not pair a new URL with the previous document's title as proof of success.
-- [ ] Check the actual recipient and page result in tests. Event dispatch alone does not prove that an application completed its operation. Do not replay a click to check it.
+- [x] Check the actual recipient and page result in tests. Event dispatch alone does not prove that an application completed its operation. Do not replay a click to check it.
+
+VERIFIED on 2026-12-15 with Browser `0daf2e6` (aso desktop SHA-256 prefix `f70a0a18`, agent-server Agent `36027837`), installed CLI `19f900a` and the private-seat suite at `3978efc`, then independently on both hosts. Disabled click, covered click, read-only fill and fill with a duplicate selector each exited 1 without stdout and changed no value or click record. Their errors were `Browser click: disabled`, `Browser click: obstructed`, `Browser fill: not editable` and `Browser fill: ambiguous target`. Immediately after `open` of a page delayed 0.65 s, `get url` and `get title` described the new document. While an image was held, URL, `interactive` and text waits passed and `complete` expired after 350 ms. Hidden, missing and unmatched URL predicates expired. `--visible` passed only after showing the target and `--ready` only after a delayed enable. The daemon fixture did not test a moving target or an ambiguous click; Chromium and WPE tests cover those.
 
 ### P1 — Find and reuse the right control
 
