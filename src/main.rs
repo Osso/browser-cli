@@ -392,8 +392,6 @@ fn selected_tab(
 
 fn read_browser_default() -> Result<BrowserKind> {
     match std::env::var("BROWSER_CLI_BROWSER") {
-        // Remove after the running Pi workers inherit the renamed backend.
-        Ok(value) if value == "shared" => Ok(BrowserKind::Browser),
         Ok(value) => BrowserKind::from_str(&value, false)
             .map_err(|error| anyhow::anyhow!("BROWSER_CLI_BROWSER: {error}")),
         Err(std::env::VarError::NotPresent) => read_browser_config(),

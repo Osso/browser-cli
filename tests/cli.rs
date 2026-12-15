@@ -1069,16 +1069,15 @@ fn browser_env_selects_default_backend_documents_help_and_rejects_invalid_values
         "{legacy_err}"
     );
 
-    let invalid = browser_cli(
-        &["tabs", "list"],
-        &[("BROWSER_CLI_BROWSER", "not-a-backend")],
-    );
-    assert!(!invalid.status.success());
-    let invalid_err = String::from_utf8(invalid.stderr).unwrap();
-    assert!(
-        invalid_err.contains("BROWSER_CLI_BROWSER") && invalid_err.contains("not-a-backend"),
-        "{invalid_err}"
-    );
+    for value in ["not-a-backend", "shared"] {
+        let invalid = browser_cli(&["tabs", "list"], &[("BROWSER_CLI_BROWSER", value)]);
+        assert!(!invalid.status.success());
+        let invalid_err = String::from_utf8(invalid.stderr).unwrap();
+        assert!(
+            invalid_err.contains("BROWSER_CLI_BROWSER") && invalid_err.contains(value),
+            "{invalid_err}"
+        );
+    }
 
     let (runtime, listener) = agent_runtime("env-default");
     let server = std::thread::spawn(move || {
@@ -1103,39 +1102,6 @@ fn browser_env_selects_default_backend_documents_help_and_rejects_invalid_values
     let rows: serde_json::Value = serde_json::from_slice(&env_agent.stdout).unwrap();
     assert_eq!(rows[0]["id"], "8");
     server.join().unwrap();
-    std::fs::remove_dir_all(runtime).unwrap();
-}
-
-#[test]
-fn inherited_shared_selects_browser_over_config_but_not_over_a_flag() {
-    let (runtime, listener) = browser_runtime("inherited-shared");
-    let config = runtime.join(".config/environment.d");
-    std::fs::create_dir_all(&config).unwrap();
-    std::fs::write(
-        config.join("70-browser-cli.conf"),
-        "BROWSER_CLI_BROWSER=agent\n",
-    )
-    .unwrap();
-    let env = [
-        ("BROWSER_CLI_BROWSER", "shared"),
-        ("HOME", runtime.to_str().unwrap()),
-        ("XDG_RUNTIME_DIR", runtime.to_str().unwrap()),
-        ("PATH", SIGNER_ONLY_PATH),
-    ];
-    let server = std::thread::spawn(move || {
-        reply_to_browser_request(
-            &listener,
-            serde_json::json!({"tab":0,"command":"list","argument":""}),
-            serde_json::json!([]),
-        );
-    });
-    let list = browser_cli(&["--json", "tabs", "list"], &env);
-    assert!(list.status.success(), "{list:?}");
-    assert_eq!(list.stdout, b"[]\n");
-    server.join().unwrap();
-    let explicit = browser_cli(&["--browser", "wpe", "tabs", "list"], &env);
-    assert!(!explicit.status.success());
-    assert!(String::from_utf8_lossy(&explicit.stderr).contains("--port is required"));
     std::fs::remove_dir_all(runtime).unwrap();
 }
 
