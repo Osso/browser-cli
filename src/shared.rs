@@ -717,7 +717,8 @@ async fn exchange(
         bail!("Browser request exceeds the message size limit");
     }
     write_request(stream, &payload).await?;
-    if request.command != "pick_files" {
+    // The picker keeps one connection open from its challenge to the attachment.
+    if !matches!(request.command, "pick_files" | "approve_pick") {
         stream
             .shutdown()
             .await
