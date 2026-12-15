@@ -13,8 +13,10 @@ from pathlib import Path
 
 def call(seat, args, *command):
     env = {name: seat.env[name] for name in ("XDG_RUNTIME_DIR", "XDG_STATE_HOME")}
+    if command[0] != "--session":
+        command = ("--session", "fixture", *command)
     result = subprocess.run(
-        [args.binary, "--browser", args.browser, "--session", "fixture", *command],
+        [args.binary, "--browser", args.browser, *command],
         check=False,
         env=env,
         capture_output=True,
@@ -47,6 +49,55 @@ def launch(args):
                     raise RuntimeError(f"Private {service} did not start")
                 time.sleep(0.1)
             yield seat
+
+
+def desktop_focus(seat):
+    """The focused private compositor window and each browser window's active tab."""
+    from session_store import read_session
+
+    window = json.loads(seat.run("niri", "msg", "--json", "focused-window"))
+    stores = sorted(Path(seat.env["XDG_DATA_HOME"]).glob("*/session.sqlite"))
+    assert len(stores) == 1, stores
+    windows = read_session(stores[0].parent)["windows"]
+    active = [(w["active_panel"], w["active_tab"]) for w in windows]
+    tabs = {tab["id"] for w in windows for tab in w["tabs"]}
+    return window and window["id"], active, tabs
+
+
+def check_close_focus(seat, args):
+    """Closing one session's background tab keeps window focus and the active tab."""
+    from seat import serve_fixtures
+
+    with (
+        tempfile.TemporaryDirectory() as directory,
+        serve_fixtures(Path(directory)) as server,
+    ):
+        for name in ("a", "b"):
+            (Path(directory) / f"{name}.html").write_text(
+                f"<title>Focus {name}</title>"
+            )
+        origin = f"http://localhost:{server.server_port}"
+        sessions = {name: f"focus-{name}" for name in ("a", "b")}
+        for name, session in sessions.items():
+            call(seat, args, "--session", session, "open", f"{origin}/{name}.html")
+        closing = call(seat, args, "--session", sessions["a"], "--json", "tabs", "list")
+        closed = next(int(t["id"]) for t in json.loads(closing) if t["selected"])
+        time.sleep(1)
+        window, active, tabs = desktop_focus(seat)
+        assert closed in tabs and closed not in {tab for _, tab in active}, (
+            closed,
+            active,
+        )
+        call(seat, args, "--session", sessions["a"], "close")
+        deadline = time.monotonic() + 5
+        while closed in (after := desktop_focus(seat))[2]:
+            assert time.monotonic() < deadline, f"Tab {closed} is still stored"
+            time.sleep(0.2)
+        assert after[:2] == (window, active), ((window, active), after[:2])
+        title = call(seat, args, "--session", sessions["b"], "get", "title")
+        assert title == "Focus b", title
+        call(seat, args, "--session", sessions["b"], "close")
+        print(f"PASS close keeps focused window {window} and active tabs {active}")
 
 
 def dimensions(args):
@@ -131,6 +182,8 @@ def main():
         dimensions(args)
         return
     with launch(args) as seat:
+        if not args.diagnostics_only:
+            check_close_focus(seat, args)
         runner = Path(__file__).with_name("daemon_page.py")
         subprocess.run(
             [
