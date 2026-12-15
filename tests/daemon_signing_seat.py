@@ -8,6 +8,7 @@ leaves the page unchanged. Attach reads files by path; no portal, no form submit
 """
 
 import argparse
+import hashlib
 import json
 import os
 import socket
@@ -106,6 +107,34 @@ class Fixture:
         after = self.state()
         require(after == before, f"{command} {mode}: page changed {before} → {after}")
 
+    def signed_raw(self, tab, command, argument):
+        """A stand-in-signed request sent straight to the socket, bypassing the CLI's path handling."""
+        self.signer.mode("valid")
+        digest = hashlib.sha256(argument.encode()).hexdigest()
+        ops = [
+            f"command={command}",
+            f"tab={tab}",
+            "instance=none",
+            f"argument={digest}",
+        ]
+        signed = subprocess.run(
+            [
+                self.signer.home / "pi",
+                "server",
+                "capability",
+                "sign",
+                "--verifier",
+                "browser",
+                *(x for op in ops for x in ("--op", op)),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        request = {"tab": tab, "command": command, "argument": argument}
+        return self.raw({**request, "capability": signed.stdout.strip()})
+
     def raw(self, request):
         """One request straight to the seat socket, bypassing the CLI's signing."""
         path = Path(self.seat.env["XDG_RUNTIME_DIR"]) / SOCKETS[self.args.browser]
@@ -182,6 +211,17 @@ def check_attach(fixture):
         (("attach", "#f", *parts[:2]), "file count does not match field"),
     ):
         fixture.refused(command, "valid", f"Browser attach: {reason}")
+    before = fixture.state()
+    row = next(
+        t for t in json.loads(fixture.call("--json", "tabs", "list")) if t["selected"]
+    )
+    argument = json.dumps({"target": "#f", "files": ["relative.txt"]})
+    reply = fixture.signed_raw(int(row["id"]), "attach", argument)
+    require(
+        reply == {"ok": False, "error": "file path must be absolute"},
+        f"raw relative: {reply}",
+    )
+    require(fixture.state() == before, "raw relative path changed the page")
     fixture.signer.mode("valid")
     relative = fixture.run("attach", "#f", "relative.txt", cwd=files)
     require(
@@ -196,7 +236,7 @@ def check_attach(fixture):
         f"attach: {state}",
     )
     print(
-        "PASS attach by path: relative path from the CLI's cwd, two files on a multiple field; "
+        "PASS attach by path: daemon refuses a relative path; the CLI resolves one from its cwd; two files on a multiple field; "
         "missing, directory, 17 files, over 16 MiB and two files on a single field refused; "
         "no form submit"
     )
