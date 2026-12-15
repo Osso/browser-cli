@@ -237,7 +237,7 @@ def run_cases(seat, args, signer, portal, origin):
         url = f"{origin}/picker.html?case={len(outputs)}"
         opened = cli(seat, args, signer, "open", url)
         require(opened.returncode == 0, opened.stderr)
-        for wait in (("--url", url), ("--load",), ("#f",)):
+        for wait in (("--url", url), ("--load", "complete"), ("#f",)):
             waited = cli(seat, args, signer, "wait", *wait)
             require(waited.returncode == 0, f"{case}: wait {wait}: {waited.stderr}")
         result = cli(seat, args, signer, "attach", "#f")
