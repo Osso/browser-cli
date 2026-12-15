@@ -15,7 +15,7 @@ use tokio::time::{Duration, timeout};
 
 const BACKENDS: [(&str, &str); 2] = [("browser", "browser"), ("agent", "browser-agent")];
 const TOKEN: &str = "pcap1.stand-in-payload.stand-in-signature";
-const REFUSING_SIGNER: &str = "#!/bin/sh\nprintf '%s\\n' 'pi server: not_allowed: computer use is off for this session' >&2\nexit 1\n";
+const REFUSING_SIGNER: &str = "#!/bin/sh\nprintf '%s\\n' 'pi server: not_allowed: Browser use is off for this session' >&2\nexit 1\n";
 const DEADLINE: Duration = Duration::from_secs(10);
 static NEXT_RUNTIME: AtomicUsize = AtomicUsize::new(0);
 
@@ -293,7 +293,7 @@ async fn a_refused_signature_sends_nothing_to_the_daemon() {
             assert!(output.stdout.is_empty());
             assert_eq!(
                 String::from_utf8_lossy(&output.stderr),
-                "Error: Browser operation was not signed: pi server: not_allowed: computer use is off for this session\n",
+                "Error: Browser operation was not signed: pi server: not_allowed: Browser use is off for this session\n",
                 "{backend} {args:?}"
             );
         }
