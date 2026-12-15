@@ -53,7 +53,7 @@ VERIFIED on 2026-12-15 with Browser `7e50c85` (aso desktop SHA-256 prefix `05339
   Verified on both daemon builds; see [runtime events](runtime-events.md).
 - [x] Report console `type` and `text`, or exception `message`, plus `url`, `lineNumber` and `columnNumber` when available. Support machine-readable output.
 - [x] `failed-requests` distinguishes HTTP status ≥400, network or TLS failure, and unavailable status data. Exclude headers, bodies, URL user information, query strings and fragments. Daemons return current-document events. Chromium listens for new main-document HTTP events during a bounded `--wait-ms` interval.
-- [ ] Support element screenshots, lossless output, adjustable JPEG quality and annotations that correspond to snapshot references.
+- [x] Support element screenshots, lossless output, adjustable JPEG quality and annotations that correspond to snapshot references.
 
 ### Backend discovery and instructions
 
@@ -83,7 +83,7 @@ Real-page tests run with `python3 -B tests/chromium_waits.py target/debug/browse
 
 - `tests/daemon_picker.rs` checks challenge validation before signing, the exact signed fields with a stand-in `pi` signer, a refused signature, connection identity, grant consumption, the confirmed file count without token or grant IDs, and errors with synthetic grants only.
 - `src/failures.rs` tests failure validation and sanitization; `tests/chromium_failures.py` and `tests/daemon_page.py` check a live HTTP 503, disconnection, TLS failure and tab/document isolation. `tests/tls_fixture.py` uses OpenSSL to create a temporary untrusted loopback certificate. It never changes the trust store.
-- `tests/chromium_screenshots.py` checks output pixels, dimensions and annotation isolation. `src/screenshot.rs` tests JPEG quality, PNG bytes and failed writes on malformed inputs.
+- `tests/chromium_screenshots.py` checks output pixels, dimensions and annotation isolation. `tests/daemon_native.py` checks a daemon element crop against the plain viewport pixels. It also checks that the annotated capture equals the plain capture plus Browser's red outline and font8x8 label of the exact `@ref`, and that the next plain capture is unchanged. Both checks passed on aso and agent-server (Browser 2362c38, independently verified). `src/screenshot.rs` tests JPEG quality, PNG bytes and failed writes on malformed inputs.
 - `tests/chromium_navigation.py` checks that delayed navigation returns a matching title and URL on both new and existing tabs. Connection failures must exit nonzero, never report an initial `about:blank` or a Chromium error page as success.
 - `tests/chromium_interactions.py` checks actual selection, checkbox values, event counts, hovered control and two-axis scrolling. `tests/daemon_actions.rs` checks daemon requests and errors.
 - `tests/chromium_controls.py` runs the six-control, nested frame, open shadow tree, repeated label, stale reference, scope, diff and 100-row cases in Chromium.
