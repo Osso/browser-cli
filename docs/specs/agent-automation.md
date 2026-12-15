@@ -58,7 +58,7 @@ VERIFIED on 2026-12-15 with Browser `7e50c85` (aso desktop SHA-256 prefix `05339
 ### Backend discovery and instructions
 
 - [x] `browser-cli --json capabilities` must identify the selected backend and supported operations. Never switch engines to satisfy a missing capability.
-- [ ] Align help and the `browser-cli` skill with actual backend support. Document native Chromium uploads. Remove the first-tab upload workaround. Do not advertise a wait until it checks its condition.
+- [x] Align help and the `browser-cli` skill with actual backend support. Document native Chromium uploads. Remove the first-tab upload workaround. Do not advertise a wait until it checks its condition.
 
 ## How it works
 
