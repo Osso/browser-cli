@@ -13,6 +13,16 @@ use tokio::time::timeout;
 const BACKENDS: [(&str, &str); 2] = [("browser", "browser"), ("agent", "browser-agent")];
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(8);
 static NEXT_RUNTIME_ID: AtomicUsize = AtomicUsize::new(0);
+const STAND_IN_TOKEN: &str = "pcap1.stand-in-payload.stand-in-signature";
+
+/// PATH with the stand-in `pi` signer first, so no test reaches the real pi server.
+fn stand_in_signer_path() -> String {
+    format!(
+        "{}/tests/bin:{}",
+        env!("CARGO_MANIFEST_DIR"),
+        std::env::var("PATH").unwrap_or_default()
+    )
+}
 
 struct FakeDaemon {
     backend: &'static str,
@@ -45,6 +55,7 @@ impl FakeDaemon {
             .args(args)
             .env("HOME", &self.runtime)
             .env("XDG_RUNTIME_DIR", &self.runtime)
+            .env("PATH", stand_in_signer_path())
             .env_remove("BROWSER_CLI_BROWSER")
             .env_remove("BROWSER_CLI_SESSION")
             .env_remove("BROWSER_CLI_TAB")
@@ -95,6 +106,8 @@ impl FakeDaemon {
         if expected["argument"].is_object() {
             request["argument"] = serde_json::from_str(argument).expect("argument is JSON text");
         }
+        let token = request.as_object_mut().unwrap().remove("capability");
+        assert_eq!(token, Some(STAND_IN_TOKEN.into()), "unsigned request");
         assert_eq!(&request, expected, "{} daemon request", self.backend);
         let response_line = format!("{response}\n");
         reader
@@ -255,13 +268,7 @@ async fn daemon_capabilities_use_tab_zero_and_report_supported_commands() {
         assert!(!commands.contains(&json!("attach")), "{capabilities}");
         assert!(!commands.contains(&json!("find")), "{capabilities}");
         let request = json!({"tab":0,"command":"capabilities","argument":""});
-        let operations = json!([
-            "snapshot",
-            "snapshot_refs",
-            "pick_files",
-            "attach",
-            "failed_requests"
-        ]);
+        let operations = json!(["snapshot", "snapshot_refs", "attach", "failed_requests"]);
         let response = json!({"ok":true,"result":operations.to_string()});
         let updated = parse_stdout_json(daemon.exchange(&args, request, response).await);
         let commands = updated["commands"].as_array().unwrap();
@@ -286,25 +293,20 @@ async fn daemon_failures_preserve_http_and_transport_categories() {
 }
 
 #[tokio::test]
-async fn daemon_click_reports_known_cause_without_exposing_unknown_errors() {
-    const SENSITIVE_ERROR: &str = "arbitrary private page text: fictional-secret-372";
+async fn daemon_click_relays_the_daemon_rule_verbatim() {
     let args = ["click", "@e1"];
     for (backend, socket_dir) in BACKENDS {
         let daemon = FakeDaemon::bind(backend, socket_dir);
-        for (error, message) in [
-            ("obstructed", "obstructed"),
-            (SENSITIVE_ERROR, "Browser command failed"),
-        ] {
+        for error in ["obstructed", "capability nonce already used"] {
             let request = json!({"tab": 9, "command": "click", "argument": "@e1"});
             let response = json!({"ok": false, "error": error});
             let output = daemon.exchange(&args, request, response).await;
             assert!(!output.status.success(), "{backend} {output:?}");
             assert!(output.stdout.is_empty(), "{backend} {output:?}");
-            let stderr = String::from_utf8(output.stderr).unwrap();
-            assert!(stderr.contains(message), "{backend}: {stderr}");
-            assert!(
-                !stderr.contains("fictional-secret-372"),
-                "{backend}: {stderr}"
+            assert_eq!(
+                String::from_utf8(output.stderr).unwrap(),
+                format!("Error: Browser click: {error}\n"),
+                "{backend}"
             );
         }
     }

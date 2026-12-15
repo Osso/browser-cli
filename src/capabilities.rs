@@ -112,7 +112,7 @@ fn daemon_commands(advertised: &[String], allow_eval: bool) -> BTreeSet<&'static
     }
     for name in [
         "open", "back", "forward", "reload", "click", "type", "fill", "select", "check", "uncheck",
-        "hover", "scroll", "press",
+        "hover", "scroll", "press", "attach",
     ] {
         if available.contains(name) {
             commands.insert(name);
@@ -120,9 +120,6 @@ fn daemon_commands(advertised: &[String], allow_eval: bool) -> BTreeSet<&'static
     }
     if allow_eval && available.contains("eval") {
         commands.insert("eval");
-    }
-    if available.contains("pick_files") && available.contains("attach") {
-        commands.insert("attach");
     }
     commands
 }

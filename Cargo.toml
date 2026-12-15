@@ -16,6 +16,8 @@ libc = "0.2"
 reqwest = { version = "0.12", features = ["json"] }
 tokio-tungstenite = "0.24"
 base64 = "0.22"
+# SHA-256 of each daemon request argument, bound into its signed Pi capability.
+sha2 = "0.10"
 # Transcodes browser and agent daemon PNG viewport screenshots to JPEG q15 to match Chromium output.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 

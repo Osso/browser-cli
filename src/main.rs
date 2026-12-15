@@ -140,9 +140,10 @@ enum Command {
     Type { selector: String, text: String },
     /// Clear and fill an element. Chromium also accepts a file input path.
     Fill { selector: String, text: String },
-    /// Attach via the browser's approved picker; only Chromium accepts file paths
+    /// Attach files to a file input by path
     Attach {
         selector: String,
+        #[arg(required = true)]
         files: Vec<String>,
     },
     /// Press a key

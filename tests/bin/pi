@@ -1,0 +1,7 @@
+#!/bin/sh
+# Stand-in for `pi server capability sign` in fake-daemon tests: no key, fixed token.
+# BROWSER_CLI_TEST_SIGN_LOG, when set, receives each call's arguments followed by a blank line.
+if [ -n "$BROWSER_CLI_TEST_SIGN_LOG" ]; then
+    printf '%s\n' "$@" '' >> "$BROWSER_CLI_TEST_SIGN_LOG"
+fi
+printf '%s\n' 'pcap1.stand-in-payload.stand-in-signature'

@@ -6,7 +6,7 @@ use tokio::net::UnixStream;
 use tokio::time::{Duration, timeout};
 
 use crate::{Command, GetCommand, TabsCommand};
-mod picker;
+mod signing;
 
 const BROWSER_SOCKET_RELATIVE_PATH: &str = "browser/shared-tab.sock";
 const AGENT_SOCKET_RELATIVE_PATH: &str = "browser-agent/shared-tab.sock";
@@ -54,6 +54,7 @@ struct Request<'a> {
     argument: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     instance: Option<&'a str>,
+    capability: &'a str,
 }
 
 #[derive(Deserialize)]
@@ -114,11 +115,19 @@ async fn send(
     } else {
         MAX_RESPONSE_BYTES
     };
+    let capability = signing::sign(&signing::Operation {
+        command,
+        tab,
+        instance,
+        argument,
+    })
+    .await?;
     let request = Request {
         tab,
         command,
         argument,
         instance,
+        capability: &capability,
     };
     send_with_limit(&socket, &request, max_response_bytes).await
 }
@@ -149,9 +158,7 @@ pub async fn run(
         Command::Open { url } => open_url(backend, selection, &url).await,
         Command::Screenshot(args) => take_screenshot(backend, selection, args).await,
         Command::Wait(args) => wait_command(backend, selection, args).await,
-        Command::Attach { selector, files } => {
-            picker::attach(backend, selection, &selector, &files).await
-        }
+        Command::Attach { selector, files } => attach(backend, selection, &selector, &files).await,
         Command::Find { query } => search(backend, selection, &query, json).await,
         Command::Runtime { action } => read_runtime(backend, selection, action, json).await,
         Command::FailedRequests { wait_ms } => {
@@ -166,6 +173,36 @@ pub async fn run(
         }
         command => run_page_command(backend, command, selection, json).await,
     }
+}
+
+/// Browser reads the files itself; the signed argument binds their absolute paths.
+async fn attach(
+    backend: SharedBackend,
+    selection: TargetSelection,
+    target: &str,
+    files: &[String],
+) -> Result<()> {
+    let paths = files
+        .iter()
+        .map(|file| absolute_path(file))
+        .collect::<Result<Vec<_>>>()?;
+    let argument = serde_json::json!({"target": target, "files": paths}).to_string();
+    let (tab, instance) = resolve_tab(backend, selection).await?;
+    let result = send(backend, tab, "attach", &argument, instance.as_deref()).await?;
+    if result != "ok" {
+        bail!("Browser did not confirm attachment");
+    }
+    let count = paths.len();
+    let noun = if count == 1 { "file" } else { "files" };
+    println!("✓ Attached {count} {noun}");
+    Ok(())
+}
+
+fn absolute_path(file: &str) -> Result<String> {
+    let path = std::path::absolute(file).with_context(|| format!("Cannot resolve {file}"))?;
+    path.to_str()
+        .map(str::to_owned)
+        .with_context(|| format!("File path is not UTF-8: {file}"))
 }
 
 async fn require_snapshot_refs(backend: SharedBackend) -> Result<()> {
@@ -692,6 +729,7 @@ async fn send_to_socket(
         command,
         argument,
         instance,
+        capability: "pcap1.synthetic",
     };
     send_to_socket_with_limit(socket, &request, MAX_RESPONSE_BYTES).await
 }
@@ -717,20 +755,16 @@ async fn exchange(
         bail!("Browser request exceeds the message size limit");
     }
     write_request(stream, &payload).await?;
-    // The picker keeps one connection open from its challenge to the attachment.
-    if !matches!(request.command, "pick_files" | "approve_pick") {
-        stream
-            .shutdown()
-            .await
-            .context("Failed to close browser request")?;
-    }
+    stream
+        .shutdown()
+        .await
+        .context("Failed to close browser request")?;
     let response = read_bounded_line(stream, max_response_bytes).await?;
     let response: Response = serde_json::from_slice(&response)
         .map_err(|_| anyhow::anyhow!("Browser returned invalid JSON"))?;
     response_result(request.command, response)
 }
 
-/// The picker keeps the same connection open for its one-use attachment.
 async fn write_request(stream: &mut UnixStream, request: &[u8]) -> Result<()> {
     stream
         .write_all(request)
@@ -746,35 +780,17 @@ fn response_result(command: &str, response: Response) -> Result<serde_json::Valu
     if response.ok {
         return response.result.context("Browser response has no result");
     }
+    let reason = response.error.as_ref().and_then(serde_json::Value::as_str);
+    // The Enpass spec allows only its fixed outcomes; other replies stay redacted.
     if command == "enpass_fill" {
-        match response.error.as_ref().and_then(serde_json::Value::as_str) {
+        match reason {
             Some("denied") => bail!("Enpass fill denied"),
             Some("unavailable") => bail!("Enpass fill unavailable"),
             _ => (),
         }
-    }
-    if command != "enpass_fill"
-        && let Some(reason) = response.error.as_ref().and_then(serde_json::Value::as_str)
-    {
-        match reason {
-            "target not found" | "ambiguous target" | "not visible" | "not stable" | "disabled"
-            | "obstructed" | "not editable" | "invalid selector" | "invalid argument"
-            | "stale reference" | "document changed" | "unavailable" => {
-                bail!("Browser {command}: {reason}")
-            }
-            // Fixed capability-rule names from Browser's token verifier; never token bytes.
-            "invalid signature for pinned Pi server"
-            | "invalid capability time window"
-            | "capability predates Browser"
-            | "picker operation mismatch"
-            | "capability nonce already used"
-            | "denied"
-                if command == "approve_pick" =>
-            {
-                bail!("Browser {command}: {reason}")
-            }
-            _ => (),
-        }
+    } else if let Some(reason) = reason {
+        // Browser's daemon errors are fixed rule strings; relay them verbatim.
+        bail!("Browser {command}: {reason}")
     }
     bail!("Browser command failed")
 }
@@ -866,7 +882,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn returns_daemon_errors_without_exposing_details() {
+    async fn relays_daemon_error_strings_verbatim() {
         let (directory, socket) = temporary_socket();
         let listener = UnixListener::bind(&socket).unwrap();
         let server = tokio::spawn(async move {
@@ -882,7 +898,7 @@ mod tests {
         let error = send_to_socket(&socket, 9, "click", "#button", None)
             .await
             .unwrap_err();
-        assert_eq!(error.to_string(), "Browser command failed");
+        assert_eq!(error.to_string(), "Browser click: tab is protected");
         server.await.unwrap();
         std::fs::remove_dir_all(directory).unwrap();
     }

@@ -16,11 +16,35 @@ fn broker_unlock_remains_available_as_an_optional_command() {
     assert!(stdout.contains("--current-origin"));
 }
 
+/// PATH holding only the stand-in `pi` signer.
+const SIGNER_ONLY_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/bin");
+
+/// PATH with the stand-in `pi` signer first, so no test reaches the real pi server.
+fn stand_in_signer_path() -> String {
+    format!(
+        "{}/tests/bin:{}",
+        env!("CARGO_MANIFEST_DIR"),
+        std::env::var("PATH").unwrap_or_default()
+    )
+}
+
+/// Assert the request carries the stand-in token, then drop it for comparison.
+fn without_capability(mut request: serde_json::Value) -> serde_json::Value {
+    let token = request.as_object_mut().unwrap().remove("capability");
+    assert_eq!(
+        token,
+        Some("pcap1.stand-in-payload.stand-in-signature".into()),
+        "request was not signed: {request}"
+    );
+    request
+}
+
 fn browser_cli(args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_browser-cli"));
     command
         .args(args)
         .env("HOME", env!("CARGO_MANIFEST_DIR"))
+        .env("PATH", stand_in_signer_path())
         .env_remove("BROWSER_CLI_BROWSER")
         .env_remove("BROWSER_CLI_TAB")
         .env_remove("BROWSER_CLI_SESSION");
@@ -178,7 +202,7 @@ fn reply_text_to_browser_request(
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
     let request: serde_json::Value = serde_json::from_str(&line).unwrap();
-    assert_eq!(request, expected);
+    assert_eq!(without_capability(request), expected);
     let response = serde_json::json!({"ok": true, "result": result});
     writeln!(reader.into_inner(), "{response}").unwrap();
 }
@@ -431,7 +455,7 @@ fn browser_session_binding_sends_instance_and_rejects_stale_instance_after_resta
     assert!(!after_restart.status.success());
     assert_eq!(
         String::from_utf8(after_restart.stderr).unwrap().trim(),
-        "Error: Browser command failed"
+        "Error: Browser url: stale daemon instance"
     );
     server.join().unwrap();
     std::fs::remove_dir_all(runtime).unwrap();
@@ -476,7 +500,10 @@ fn browser_tabs_list_and_switch_reject_conflicting_selectors_before_connecting()
 #[test]
 fn browser_inspects_the_selected_tab_and_prints_json_values() {
     let (runtime, listener) = browser_runtime("inspection");
-    let env = [("XDG_RUNTIME_DIR", runtime.to_str().unwrap()), ("PATH", "")];
+    let env = [
+        ("XDG_RUNTIME_DIR", runtime.to_str().unwrap()),
+        ("PATH", SIGNER_ONLY_PATH),
+    ];
     let cases = [
         (
             vec!["snapshot", "--interactive", "--compact"],
@@ -786,7 +813,7 @@ fn assert_enpass_request(
     if let Some(instance) = instance {
         expected["instance"] = instance.into();
     }
-    assert_eq!(request, expected);
+    assert_eq!(without_capability(request), expected);
 }
 
 #[test]
@@ -1090,7 +1117,7 @@ fn inherited_shared_selects_browser_over_config_but_not_over_a_flag() {
         ("BROWSER_CLI_BROWSER", "shared"),
         ("HOME", runtime.to_str().unwrap()),
         ("XDG_RUNTIME_DIR", runtime.to_str().unwrap()),
-        ("PATH", ""),
+        ("PATH", SIGNER_ONLY_PATH),
     ];
     let server = std::thread::spawn(move || {
         reply_to_browser_request(
@@ -1139,7 +1166,7 @@ fn browser_config_file_provides_default_backend_below_flag_and_env() {
         ("HOME", home.to_str().unwrap()),
         ("XDG_RUNTIME_DIR", runtime.to_str().unwrap()),
         ("XDG_STATE_HOME", state.to_str().unwrap()),
-        ("PATH", ""),
+        ("PATH", SIGNER_ONLY_PATH),
     ];
     let open_args = ["--session", "default", "open", url];
 
@@ -1226,7 +1253,7 @@ fn browser_and_agent_session_bindings_are_isolated() {
         reader.read_line(&mut line).unwrap();
         let request: serde_json::Value = serde_json::from_str(&line).unwrap();
         assert_eq!(
-            request,
+            without_capability(request),
             serde_json::json!({"tab": 101, "command": "url", "argument": "", "instance": "agent-inst"})
         );
         writeln!(
@@ -1247,7 +1274,7 @@ fn browser_and_agent_session_bindings_are_isolated() {
         reader.read_line(&mut line).unwrap();
         let request: serde_json::Value = serde_json::from_str(&line).unwrap();
         assert_eq!(
-            request,
+            without_capability(request),
             serde_json::json!({"tab": 202, "command": "url", "argument": "", "instance": "browser-inst"})
         );
         writeln!(
