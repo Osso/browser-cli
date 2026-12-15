@@ -133,9 +133,7 @@ async fn send(
 }
 
 pub(crate) async fn capabilities(backend: SharedBackend) -> Result<Vec<String>> {
-    let payload = send(backend, 0, "capabilities", "", None)
-        .await
-        .with_context(|| format!("Cannot query {} daemon capabilities", backend.flag_name()))?;
+    let payload = send(backend, 0, "capabilities", "", None).await?;
     let text = payload.as_str().context("Invalid capabilities response")?;
     serde_json::from_str(text).context("Expected a JSON array of daemon operations")
 }
@@ -166,9 +164,7 @@ pub async fn run(
                 bail!("--wait-ms requires --browser chromium");
             }
             let (tab, instance) = resolve_tab(backend, selection).await?;
-            let result = send(backend, tab, "failed_requests", "", instance.as_deref())
-                .await
-                .context("Failed-request capture unavailable")?;
+            let result = send(backend, tab, "failed_requests", "", instance.as_deref()).await?;
             crate::failures::print_daemon(&result, json)
         }
         command => run_page_command(backend, command, selection, json).await,
@@ -425,9 +421,7 @@ async fn read_runtime(
     }
     let (tab, instance) = resolve_tab(backend, selection).await?;
     let name = format!("runtime_{kind}");
-    let result = send(backend, tab, &name, "", instance.as_deref())
-        .await
-        .with_context(|| format!("Runtime {kind} capture unavailable for the selected document"))?;
+    let result = send(backend, tab, &name, "", instance.as_deref()).await?;
     crate::runtime::print_daemon_events(kind, &result, json)
 }
 

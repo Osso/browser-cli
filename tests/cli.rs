@@ -679,7 +679,10 @@ fn runtime_queries_both_daemons_without_reloading() {
         let unavailable = call("exceptions");
         assert!(!unavailable.status.success());
         assert!(unavailable.stdout.is_empty());
-        assert!(String::from_utf8_lossy(&unavailable.stderr).contains("capture unavailable"));
+        assert_eq!(
+            unavailable.stderr,
+            b"Error: Browser runtime_exceptions: unavailable\n"
+        );
         server.join().unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }

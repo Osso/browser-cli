@@ -158,7 +158,8 @@ def check_unpinned(fixture, pin, url):
         )
     result = fixture.run("capabilities")
     require(
-        result.returncode == 1 and "Browser capabilities: unavailable" in result.stderr,
+        (result.returncode, result.stderr)
+        == (1, "Error: Browser capabilities: unavailable\n"),
         f"unpinned capabilities: {result}",
     )
     reply = fixture.raw({"tab": 0, "command": "list", "argument": ""})
