@@ -122,8 +122,13 @@ def check_native(page):
     ):
         page.call("scroll", direction, distance)
         expected = "Scroll: {},{}".format(*position)
-        # The wait only bounds the position poll; the text check reports the position.
-        page.run("wait", "--text", expected, "--timeout-ms", "2500")
+        # Poll for the exact text: `wait --text` matches substrings such as 140,199 for 140,19.
+        deadline = time.monotonic() + 2.5
+        while (
+            page.call("get", "text", "#scroll") != expected
+            and time.monotonic() < deadline
+        ):
+            time.sleep(0.1)
         page.text("#scroll", expected)
 
 
