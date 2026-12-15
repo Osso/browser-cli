@@ -233,8 +233,13 @@ def run_cases(seat, args, signer, portal, origin):
         signer.mode(mode)
         portal.deny = deny
         before = len(portal.calls)
-        opened = cli(seat, args, signer, "open", f"{origin}/picker.html")
+        # A distinct URL per case: reopening the same URL can return before the new document commits.
+        url = f"{origin}/picker.html?case={len(outputs)}"
+        opened = cli(seat, args, signer, "open", url)
         require(opened.returncode == 0, opened.stderr)
+        for wait in (("--url", url), ("--load",), ("#f",)):
+            waited = cli(seat, args, signer, "wait", *wait)
+            require(waited.returncode == 0, f"{case}: wait {wait}: {waited.stderr}")
         result = cli(seat, args, signer, "attach", "#f")
         outputs.extend([result.stdout, result.stderr])
         files = cli(seat, args, signer, "get", "text", "#files").stdout.strip()
