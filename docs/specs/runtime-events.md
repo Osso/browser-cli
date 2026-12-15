@@ -37,7 +37,7 @@
 
 - [x] Verify dispatch and failure handling through the CLI for both daemon backends with simulated sockets.
 - [x] Verify with both real browser builds that events from initial load are readable without replay. Check source locations when available, isolation from a second tab and a previous document, and empty capture.
-- [ ] Verify the explicit error for a real view without capture. The private-seat fixture does not cover it.
+- [ ] Verify the explicit error for a real view without capture. The private-seat fixture does not cover it. Browser `519c71e` `src/engine/shared_view/fixture.rs` (`shared_document_fixture`, ignored native test) loads ordinary same-origin HTML in a second uninstrumented WPE view and asserts that `runtime_console` returns an error. Browser reports that this passes on both builds. The CLI did not run it. It does not assert `runtime_exceptions` for that view.
 
 VERIFIED on 2026-12-15: installed CLI `d80b7d6` with Browser `519c71e` (aso desktop SHA-256 prefix `39b60985`, agent-server Agent `d42e9d54`) passed `tests/private_seat.py --diagnostics-only` on both hosts. Initial-load `log` and `error` messages and the uncaught exception were readable after `open` without reload. The second tab's events were excluded. Both queries returned `[]` on the next document, and each page was requested once. An independent verifier repeated both runs. On aso, console and exception events included `url`, `lineNumber` and `columnNumber`.
 
