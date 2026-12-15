@@ -144,6 +144,8 @@ On `--browser browser`, `eval` runs JavaScript in a separate WebKit world on the
 
 ### Browser file picker
 
+The picker is disabled in installed Browser builds, and this flow is not proven live. It requires a Pi session with computer use enabled.
+
 For a daemon advertising `attach`, run `browser-cli --session research attach '#document'` **without paths** from a Pi session. The browser returns a one-use challenge for the selected tab, field and document. The CLI checks that it names the selected tab, instance and target, then runs `pi server capability sign --verifier browser` to sign it. Pi server identifies the calling session itself and signs only when that session has computer use enabled; the CLI holds no key and never prints the token. The CLI returns the token with `approve_pick` on the same connection. The browser then shows the verified session and destination. Choose the files in the browser's trusted picker. The browser keeps the files. The CLI sends the one-use grants back on that connection for the selected tab and field, without submitting the form. The picker allows 120 seconds; grants last at most 30 seconds. If confirmation fails, inspect the field before another attempt. A headless daemon without a picker reports this operation unavailable.
 
 ### Enpass login fill
