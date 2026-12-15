@@ -115,7 +115,8 @@ def check_native(page):
     ):
         page.call("scroll", direction, distance)
         expected = f"Scroll: {position}"
-        page.wait("--text", expected)
+        # The wait only bounds async scroll events; the text check reports the position.
+        page.run("wait", "--text", expected, "--timeout-ms", "2500")
         page.text("#scroll", expected)
 
 
