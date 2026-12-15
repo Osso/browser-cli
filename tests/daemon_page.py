@@ -795,7 +795,11 @@ def exercise(binary, backend, env, socket, failures, args, sessions):
                 failures, "100 Edit controls", daemon_controls.check_dense, primary
             )
             record_case(
-                failures, "scope, diff and role", daemon_controls.check_scope, primary
+                failures,
+                "scope, diff and role",
+                daemon_controls.check_scope,
+                primary,
+                second,
             )
             if args.find_config:
                 record_case(

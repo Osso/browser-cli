@@ -114,7 +114,12 @@ def check_dense(page):
     )
 
 
-def check_scope(page):
+def require_no_baseline(page, *snapshot):
+    result = page.run("--json", *snapshot, "--diff")
+    require(result.returncode != 0 and not result.stdout, result)
+
+
+def check_scope(page, second):
     page.open("scope.html")
     states = {
         (row["role"], row["label"]): row.get("checked") for row in page.snapshot()
@@ -138,7 +143,10 @@ def check_scope(page):
         (row["ref"], row["role"], row["label"]) == (buttons[save], "button", "Saved"),
         row,
     )
+    second.open("scope.html")
+    require_no_baseline(second, *snapshot)
     page.open("private-fields.html")
+    require_no_baseline(page, *SNAPSHOT)
     check_private_descriptions(page.snapshot())
 
 
