@@ -29,8 +29,18 @@ VERIFIED on 2026-12-15 with Browser `6f999cf` (aso desktop SHA-256 prefix `aeeb0
 
 ### P2 — Complete common workflows without scripts
 
-- [ ] Select an option, check or uncheck a control, hover, and scroll. Verify the resulting selection, state, hover effect or scroll position.
-- [ ] Discover and act on controls in frames and open shadow roots. Identify the frame or host when needed to distinguish matches.
+- [x] Select an option, check or uncheck a control, hover, and scroll. Verify the resulting selection, state, hover effect or scroll position.
+- [x] Discover and act on controls in frames and open shadow roots. Identify the frame or host when needed to distinguish matches.
+
+VERIFIED on 2026-12-15 with Browser `8783c41` (aso desktop SHA-256 prefix `c4606a8d`, agent-server Agent `bb63ad2e`), installed CLI `19f900a` and the private-seat suite at `af0e384`, then by an independent verifier. On both hosts these checks passed:
+
+- `select @ref it-IT` chose the option whose value is `it-IT`, not the option whose label is `it-IT`.
+- `check` and `uncheck` changed the checkbox and fired `change`.
+- `hover` fired `pointerenter`.
+- Snapshot rows separated two Apply buttons by `frame-tools` and `shadow-tools` context. Each reference click reached its own button.
+- Scrolling down, right, up and left moved the page exactly 180 or 140 px from its start.
+
+Daemon tabs are hidden views. They move the scroll position without dispatching `scroll` events, also for script `scrollBy`. Browser keeps this native behavior, so pages that react only to scroll events do not update in a daemon tab. The fixture therefore polls `scrollX` and `scrollY`. A reference click on the shadow-root button scrolled the document 19 px, although the button was visible.
 - [ ] Attach files to the selected file input and verify the selected files. On daemons, require trusted picker approval of the destination and files. Use `pick_files`, `approve_pick` and then `attach` exactly once on the same connection with the same target, tab and instance. `pick_files` returns JSON text `{op:{instance,tab,target,origin,field,challenge}}` with string values. The CLI rejects a challenge that names another tab, instance or target, or that has missing, empty or extra fields. It signs exactly those six fields with `pi server capability sign --verifier browser` ([Pi capability signing](../../../../pi-rust/docs/specs/capability-signing.md)) and sends `{token}` with `approve_pick`. Signing requires a Pi session with computer use enabled. The picker is disabled in installed Browser builds, and the flow is not proven live. The CLI holds no key and never puts the token in arguments, output or errors. Grants are single-use, limited to 30 seconds and bound to the client, session, field, origin and document. Cancel on disconnect, navigation, expiry or user cancellation. Never send paths or submit the form. Do not advertise attachment without a picker.
 - [ ] Close the selected Agent tab without changing another session's tab or the user's focus.
 
