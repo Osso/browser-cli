@@ -433,12 +433,40 @@ async fn run_page_command(
 ) -> Result<()> {
     let (tab_id, instance) = resolve_tab(backend, selection).await?;
     let (name, argument) = command_request(backend, command)?;
+    let instance = if name == "enpass_fill" {
+        Some(fetch_enpass_instance(backend, tab_id, instance).await?)
+    } else {
+        instance
+    };
     // Older daemons ignore snapshot arguments and return the whole document.
     if name == "snapshot" && !argument.is_empty() {
         require_snapshot_refs(backend).await?;
     }
     let result = send(backend, tab_id, name, &argument, instance.as_deref()).await?;
     print_page_result(name, &result, json)
+}
+
+async fn fetch_enpass_instance(
+    backend: SharedBackend,
+    tab_id: u64,
+    bound: Option<String>,
+) -> Result<String> {
+    let instance = match bound {
+        Some(instance) => instance,
+        None => {
+            let tabs = request_tabs(backend)
+                .await
+                .map_err(|_| anyhow::anyhow!("Cannot list browser tabs for Enpass fill"))?;
+            tabs.into_iter()
+                .find(|tab| tab.id == tab_id)
+                .context("Selected browser tab not found")?
+                .instance
+        }
+    };
+    if instance.is_empty() {
+        bail!("Enpass fill requires a browser instance");
+    }
+    Ok(instance)
 }
 
 fn print_page_result(name: &str, result: &serde_json::Value, json: bool) -> Result<()> {

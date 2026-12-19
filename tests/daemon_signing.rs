@@ -172,6 +172,60 @@ fn assert_no_token(output: &Output) {
 }
 
 #[tokio::test]
+async fn enpass_fill_signs_only_the_selected_instance() {
+    let daemon = Daemon::bind("browser", "browser");
+    let origin = "https://example.test";
+    let args = [
+        "--tab",
+        "9",
+        "enpass-fill",
+        "--origin",
+        origin,
+        "--username",
+        "fixture",
+    ];
+    let list = json!({"tab":0,"command":"list","argument":""});
+    let other = json!({"id":8,"title":"","url":origin,"loaded":true,"instance":"other"});
+    let tab = json!({"id":9,"title":"","url":origin,"loaded":true,"instance":"selected"});
+    let argument = json!({"origin":origin,"username":"fixture"}).to_string();
+    let fill = json!({"tab":9,"instance":"selected","command":"enpass_fill","argument":argument});
+    let tabs = json!([other, tab]).to_string();
+    let output = daemon
+        .run(
+            &daemon.runtime,
+            &args,
+            &[(list.clone(), ok(&tabs)), (fill, ok("filled"))],
+        )
+        .await;
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        daemon.take_signing_calls(),
+        [
+            signing_call("list", "0", "none", ""),
+            signing_call("enpass_fill", "9", "selected", &argument)
+        ]
+    );
+
+    let mut empty = tab;
+    empty["instance"] = "".into();
+    for response in [
+        ok(&json!([other]).to_string()),
+        ok(&json!([empty]).to_string()),
+        json!({"ok":false,"error":"do-not-print"}),
+    ] {
+        let output = daemon
+            .run(&daemon.runtime, &args, &[(list.clone(), response)])
+            .await;
+        assert!(!output.status.success());
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("do-not-print"));
+        assert_eq!(
+            daemon.take_signing_calls(),
+            [signing_call("list", "0", "none", "")]
+        );
+    }
+}
+
+#[tokio::test]
 async fn each_request_is_signed_with_its_own_command_tab_instance_and_argument() {
     for (backend, socket_dir) in BACKENDS {
         let daemon = Daemon::bind(backend, socket_dir);

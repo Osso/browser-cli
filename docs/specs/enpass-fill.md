@@ -6,7 +6,7 @@
 
 - [x] Accept `enpass-fill --origin <origin> --username <account>` only with `--browser browser` and a selected `--tab` or bound `--session`. Other backends reject it before a browser connection.
 - [x] Require an exact serialized HTTPS origin or HTTP origin with hostname `localhost`. Reject paths, trailing slashes, userinfo, queries, fragments, noncanonical origins, and empty usernames before connecting.
-- [x] Send `enpass_fill` with a JSON string containing exactly `origin` and `username` in `argument`, with the selected tab ID and the daemon instance for session bindings.
+- [x] Send `enpass_fill` with a JSON string containing exactly `origin` and `username` in `argument`, signed for the selected tab ID and a nonempty daemon instance. Use the stored instance for `--session`. For `--tab`, first send a signed `list` request and use the instance from the matching tab ID. If lookup fails or the instance is empty, do not request a fill.
 - [ ] Allow a 70-second socket deadline only for the interactive action; ordinary commands retain their five-second deadline. The fixture confirms that Enpass succeeds after six seconds, but does not wait out the full deadline.
 - [x] Print fixed success only for `{"ok":true,"result":"filled"}`; report `denied` and `unavailable` using fixed failure messages. Other replies fail without relaying daemon data or input values.
 - [ ] The browser confirms actual DOM fill before reporting `filled`; no password reaches the CLI and no form submission is requested.
@@ -23,6 +23,7 @@
 ## Tests asserting this spec
 
 - `tests/cli.rs` — CLI subprocesses with a private simulated Unix socket; no actual browser or Enpass credentials.
+- `tests/daemon_signing.rs` — check the signed operations with a stand-in signer.
 
 ## Known gaps (current cycle)
 

@@ -801,21 +801,14 @@ fn enpass_fill_rejects_missing_targets_invalid_origins_and_other_backends() {
     std::fs::remove_dir_all(runtime).unwrap();
 }
 
-fn assert_enpass_request(
-    reader: &mut impl BufRead,
-    origin: &str,
-    account: &str,
-    instance: Option<&str>,
-) {
+fn assert_enpass_request(reader: &mut impl BufRead, origin: &str, account: &str, instance: &str) {
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
     let request: serde_json::Value = serde_json::from_str(&line).unwrap();
     let argument = serde_json::json!({"origin": origin, "username": account}).to_string();
-    let mut expected =
-        serde_json::json!({"tab": 9, "command": "enpass_fill", "argument": argument});
-    if let Some(instance) = instance {
-        expected["instance"] = instance.into();
-    }
+    let expected = serde_json::json!({
+        "tab": 9, "instance": instance, "command": "enpass_fill", "argument": argument
+    });
     assert_eq!(without_capability(request), expected);
 }
 
@@ -859,9 +852,14 @@ fn enpass_fill_sends_exact_request_and_redacts_all_results() {
     ];
     let server = std::thread::spawn(move || {
         for (response, _, _) in cases {
+            reply_to_browser_request(
+                &listener,
+                serde_json::json!({"tab":0,"command":"list","argument":""}),
+                serde_json::json!([{"id":9,"title":"Fixture","url":origin,"loaded":true,"instance":"daemon-2"}]),
+            );
             let (stream, _) = listener.accept().unwrap();
             let mut reader = std::io::BufReader::new(stream);
-            assert_enpass_request(&mut reader, origin, account, None);
+            assert_enpass_request(&mut reader, origin, account, "daemon-2");
             writeln!(reader.into_inner(), "{response}").unwrap();
         }
     });
@@ -909,7 +907,7 @@ fn enpass_fill_uses_browser_session_binding_and_interactive_deadline() {
         writeln!(reader.into_inner(), "{response}").unwrap();
         let (stream, _) = listener.accept().unwrap();
         let mut reader = std::io::BufReader::new(stream);
-        assert_enpass_request(&mut reader, origin, account, Some("daemon-1"));
+        assert_enpass_request(&mut reader, origin, account, "daemon-1");
         // A human confirmation can take longer than the five-second regular deadline.
         std::thread::sleep(std::time::Duration::from_secs(6));
         writeln!(reader.into_inner(), "{{\"ok\":true,\"result\":\"filled\"}}").unwrap();
