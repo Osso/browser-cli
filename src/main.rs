@@ -299,7 +299,7 @@ pub enum GetCommand {
 
 #[derive(Subcommand)]
 pub enum DialogCommand {
-    /// Print the open dialog as JSON, or null when none is open (the default)
+    /// Show the open dialog or report that none is open (the default)
     Show,
     /// Press OK; a prompt returns its default text
     Accept { id: String },
