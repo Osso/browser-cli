@@ -5,7 +5,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::time::{Duration, timeout};
 
-use crate::{Command, GetCommand, TabsCommand};
+use crate::{Command, DialogCommand, GetCommand, TabsCommand};
 mod signing;
 
 const BROWSER_SOCKET_RELATIVE_PATH: &str = "browser/shared-tab.sock";
@@ -159,6 +159,7 @@ pub async fn run(
         Command::Attach { selector, files } => attach(backend, selection, &selector, &files).await,
         Command::Find { query } => search(backend, selection, &query, json).await,
         Command::Runtime { action } => read_runtime(backend, selection, action, json).await,
+        Command::Dialog { action } => dialog(backend, selection, action, json).await,
         Command::FailedRequests { wait_ms } => {
             if wait_ms.is_some() {
                 bail!("--wait-ms requires --browser chromium");
@@ -169,6 +170,96 @@ pub async fn run(
         }
         command => run_page_command(backend, command, selection, json).await,
     }
+}
+
+#[derive(Serialize)]
+struct DialogReply<'a> {
+    id: &'a str,
+    action: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<&'a str>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct PageDialog {
+    id: String,
+    #[serde(rename = "type")]
+    kind: DialogKind,
+    text: String,
+    origin: String,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum DialogKind {
+    Alert,
+    Confirm,
+    Prompt,
+}
+
+impl DialogKind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Alert => "alert",
+            Self::Confirm => "confirm",
+            Self::Prompt => "prompt",
+        }
+    }
+}
+
+/// The daemon serves only the caller's own Agent tab and rejects stale IDs; a reply is never retried.
+async fn dialog(
+    backend: SharedBackend,
+    selection: TargetSelection,
+    action: Option<DialogCommand>,
+    json: bool,
+) -> Result<()> {
+    let (tab, bound) = resolve_tab(backend, selection).await?;
+    let instance = fetch_tab_instance(backend, tab, bound, "dialog").await?;
+    let Some(reply) = action.as_ref().and_then(dialog_reply) else {
+        let result = send(backend, tab, "dialog", "", Some(&instance)).await?;
+        return print_dialog(&result, json);
+    };
+    let argument = serde_json::to_string(&reply)?;
+    let result = send(backend, tab, "dialog_reply", &argument, Some(&instance)).await?;
+    if result != "ok" {
+        bail!("Browser did not confirm the dialog reply");
+    }
+    println!("✓ Dialog {}ed", reply.action);
+    Ok(())
+}
+
+fn dialog_reply(action: &DialogCommand) -> Option<DialogReply<'_>> {
+    let (id, action, text) = match action {
+        DialogCommand::Show => return None,
+        DialogCommand::Accept { id } => (id, "accept", None),
+        DialogCommand::Dismiss { id } => (id, "dismiss", None),
+        DialogCommand::Answer { id, text } => (id, "answer", Some(text.as_str())),
+    };
+    Some(DialogReply { id, action, text })
+}
+
+fn print_dialog(result: &serde_json::Value, json: bool) -> Result<()> {
+    let text = result
+        .as_str()
+        .context("Browser dialog response is not text")?;
+    let dialog: Option<PageDialog> =
+        serde_json::from_str(text).context("Browser returned an invalid dialog")?;
+    if json {
+        println!("{}", serde_json::to_string(&dialog)?);
+        return Ok(());
+    }
+    match dialog {
+        None => println!("No open dialog"),
+        Some(dialog) => println!(
+            "{} {} {}\n{}",
+            dialog.kind.name(),
+            dialog.id,
+            dialog.origin,
+            dialog.text
+        ),
+    }
+    Ok(())
 }
 
 /// Browser reads the files itself; the signed argument binds their absolute paths.
@@ -434,7 +525,7 @@ async fn run_page_command(
     let (tab_id, instance) = resolve_tab(backend, selection).await?;
     let (name, argument) = command_request(backend, command)?;
     let instance = if name == "enpass_fill" {
-        Some(fetch_enpass_instance(backend, tab_id, instance).await?)
+        Some(fetch_tab_instance(backend, tab_id, instance, "Enpass fill").await?)
     } else {
         instance
     };
@@ -446,17 +537,19 @@ async fn run_page_command(
     print_page_result(name, &result, json)
 }
 
-async fn fetch_enpass_instance(
+/// The daemon requires a signed instance for these actions; `--tab` alone carries none.
+async fn fetch_tab_instance(
     backend: SharedBackend,
     tab_id: u64,
     bound: Option<String>,
+    action: &str,
 ) -> Result<String> {
     let instance = match bound {
         Some(instance) => instance,
         None => {
             let tabs = request_tabs(backend)
                 .await
-                .map_err(|_| anyhow::anyhow!("Cannot list browser tabs for Enpass fill"))?;
+                .map_err(|_| anyhow::anyhow!("Cannot list browser tabs for {action}"))?;
             tabs.into_iter()
                 .find(|tab| tab.id == tab_id)
                 .context("Selected browser tab not found")?
@@ -464,7 +557,7 @@ async fn fetch_enpass_instance(
         }
     };
     if instance.is_empty() {
-        bail!("Enpass fill requires a browser instance");
+        bail!("{action} requires a browser instance");
     }
     Ok(instance)
 }

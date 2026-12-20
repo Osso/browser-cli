@@ -267,12 +267,30 @@ async fn daemon_capabilities_use_tab_zero_and_report_supported_commands() {
         assert!(commands.contains(&json!("click")), "{capabilities}");
         assert!(!commands.contains(&json!("attach")), "{capabilities}");
         assert!(!commands.contains(&json!("find")), "{capabilities}");
+        assert!(!commands.contains(&json!("dialog")), "{capabilities}");
         let request = json!({"tab":0,"command":"capabilities","argument":""});
-        let operations = json!(["snapshot", "snapshot_refs", "attach", "failed_requests"]);
+        let operations = json!([
+            "snapshot",
+            "snapshot_refs",
+            "attach",
+            "failed_requests",
+            "dialog",
+            "dialog_reply"
+        ]);
         let response = json!({"ok":true,"result":operations.to_string()});
         let updated = parse_stdout_json(daemon.exchange(&args, request, response).await);
         let commands = updated["commands"].as_array().unwrap();
-        for name in ["find", "snapshot --diff", "attach", "failed-requests"] {
+        for name in [
+            "find",
+            "snapshot --diff",
+            "attach",
+            "failed-requests",
+            "dialog",
+            "dialog show",
+            "dialog accept",
+            "dialog dismiss",
+            "dialog answer",
+        ] {
             assert!(commands.contains(&json!(name)), "{updated}");
         }
     }
@@ -289,6 +307,124 @@ async fn daemon_failures_preserve_http_and_transport_categories() {
             .exchange(&["--json", "failed-requests"], request, response)
             .await;
         assert_eq!(parse_stdout_json(output), rows);
+    }
+}
+
+const DIALOG_ID: &str = "5f0c2a4e-8b1d-4c3a-9e7f-2d6b1a0c9e11";
+
+/// `--tab` carries no instance, so dialog requests first read it from the signed tab list.
+fn tab_instance_exchange() -> (Value, Value) {
+    let tabs =
+        json!([{"id":9,"title":"T","url":"https://example.test/","loaded":true,"instance":"i1"}]);
+    (
+        json!({"tab": 0, "command": "list", "argument": ""}),
+        json!({"ok": true, "result": tabs.to_string()}),
+    )
+}
+
+fn dialog_exchanges(command: &str, argument: &str, response: Value) -> [(Value, Value); 2] {
+    [
+        tab_instance_exchange(),
+        (
+            json!({"tab": 9, "instance": "i1", "command": command, "argument": argument}),
+            response,
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn daemon_dialog_show_prints_the_open_dialog_or_null() {
+    let open =
+        json!({"id":DIALOG_ID,"type":"prompt","text":"Name?","origin":"https://example.test"});
+    let cases: &[(&[&str], String, &str)] = &[
+        (&["--json", "dialog"], "null".into(), "null"),
+        (&["dialog", "show"], "null".into(), "No open dialog"),
+        (
+            &["--json", "dialog", "show"],
+            open.to_string(),
+            &open.to_string(),
+        ),
+        (
+            &["dialog"],
+            open.to_string(),
+            &format!("prompt {DIALOG_ID} https://example.test\nName?"),
+        ),
+    ];
+    for (backend, socket_dir) in BACKENDS {
+        let daemon = FakeDaemon::bind(backend, socket_dir);
+        for (args, result, expected) in cases {
+            let exchanges = dialog_exchanges("dialog", "", json!({"ok": true, "result": result}));
+            let output = daemon.exchange_sequence(args, &exchanges).await;
+            assert!(output.status.success(), "{backend} {args:?}: {output:?}");
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            assert_eq!(stdout.trim_end(), *expected, "{backend} {args:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn daemon_dialog_replies_send_compact_json_and_require_ok() {
+    let id = DIALOG_ID;
+    let cases: &[(&[&str], String, &str)] = &[
+        (
+            &["dialog", "accept", id],
+            format!(r#"{{"id":"{id}","action":"accept"}}"#),
+            "✓ Dialog accepted",
+        ),
+        (
+            &["dialog", "dismiss", id],
+            format!(r#"{{"id":"{id}","action":"dismiss"}}"#),
+            "✓ Dialog dismissed",
+        ),
+        (
+            &["dialog", "answer", id, "-a \"b\""],
+            format!(r#"{{"id":"{id}","action":"answer","text":"-a \"b\""}}"#),
+            "✓ Dialog answered",
+        ),
+        (
+            &["dialog", "answer", id, ""],
+            format!(r#"{{"id":"{id}","action":"answer","text":""}}"#),
+            "✓ Dialog answered",
+        ),
+    ];
+    for (backend, socket_dir) in BACKENDS {
+        let daemon = FakeDaemon::bind(backend, socket_dir);
+        for (args, argument, expected) in cases {
+            let ok = json!({"ok": true, "result": "ok"});
+            let exchanges = dialog_exchanges("dialog_reply", argument, ok);
+            let output = daemon.exchange_sequence(args, &exchanges).await;
+            assert!(output.status.success(), "{backend} {args:?}: {output:?}");
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            assert_eq!(stdout.trim_end(), *expected, "{backend} {args:?}");
+        }
+        let argument = format!(r#"{{"id":"{id}","action":"accept"}}"#);
+        let unconfirmed = json!({"ok": true, "result": "done"});
+        let exchanges = dialog_exchanges("dialog_reply", &argument, unconfirmed);
+        let output = daemon
+            .exchange_sequence(&["dialog", "accept", id], &exchanges)
+            .await;
+        assert!(!output.status.success(), "{backend} {output:?}");
+        assert!(output.stdout.is_empty(), "{backend} {output:?}");
+    }
+}
+
+#[tokio::test]
+async fn daemon_dialog_reply_relays_a_stale_id_once_without_retry() {
+    let argument = format!(r#"{{"id":"{DIALOG_ID}","action":"dismiss"}}"#);
+    for (backend, socket_dir) in BACKENDS {
+        let daemon = FakeDaemon::bind(backend, socket_dir);
+        let stale = json!({"ok": false, "error": "stale dialog"});
+        let exchanges = dialog_exchanges("dialog_reply", &argument, stale);
+        let output = daemon
+            .exchange_sequence(&["dialog", "dismiss", DIALOG_ID], &exchanges)
+            .await;
+        assert!(!output.status.success(), "{backend} {output:?}");
+        assert!(output.stdout.is_empty(), "{backend} {output:?}");
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap(),
+            "Error: Browser dialog_reply: stale dialog\n",
+            "{backend}"
+        );
     }
 }
 

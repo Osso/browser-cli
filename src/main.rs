@@ -107,6 +107,11 @@ enum Command {
         #[arg(long, allow_hyphen_values = true)]
         username: String,
     },
+    /// Show or answer the JavaScript dialog of this session's own Agent tab (browser/agent only)
+    Dialog {
+        #[command(subcommand)]
+        action: Option<DialogCommand>,
+    },
     /// Navigate to a URL
     #[command(visible_alias = "goto", visible_alias = "navigate")]
     Open { url: String },
@@ -293,6 +298,22 @@ pub enum GetCommand {
 }
 
 #[derive(Subcommand)]
+pub enum DialogCommand {
+    /// Print the open dialog as JSON, or null when none is open (the default)
+    Show,
+    /// Press OK; a prompt returns its default text
+    Accept { id: String },
+    /// Press Cancel
+    Dismiss { id: String },
+    /// Answer a prompt with this text, which may be empty
+    Answer {
+        id: String,
+        #[arg(allow_hyphen_values = true)]
+        text: String,
+    },
+}
+
+#[derive(Subcommand)]
 pub enum TabsCommand {
     /// List open tabs
     List,
@@ -435,6 +456,9 @@ async fn main() -> Result<()> {
         && !matches!(backend, BrowserKind::Browser | BrowserKind::Agent)
     {
         bail!("enpass-fill requires --browser browser");
+    }
+    if matches!(cli.command, Command::Dialog { .. }) && daemon_backend(backend).is_none() {
+        bail!("dialog requires --browser browser or --browser agent");
     }
     dispatch(cli, backend).await
 }

@@ -161,6 +161,17 @@ browser-cli --browser browser --session research enpass-fill --origin https://ex
 
 This explicit action requests native Enpass approval and login fill for the selected tab, exact serialized origin, and exact account username. Pass an HTTPS origin without a trailing slash, path, credentials, query, or fragment; HTTP is allowed only for `localhost` (including a port). The interactive request has a 70-second deadline. The CLI receives no password and prints only fixed confirmation or a sanitized failure. The browser performs document binding and confirms actual DOM filling. This command does not submit forms, replace Secrets Broker commands, or use ordinary page fill. Chromium and WPE reject it before any browser connection. See [the Enpass fill contract](docs/specs/enpass-fill.md).
 
+### JavaScript dialogs
+
+```bash
+browser-cli --browser agent --session research --json dialog
+browser-cli --browser agent --session research dialog accept 5f0c2a4e-8b1d-4c3a-9e7f-2d6b1a0c9e11
+browser-cli --browser agent --session research dialog dismiss 5f0c2a4e-8b1d-4c3a-9e7f-2d6b1a0c9e11
+browser-cli --browser agent --session research dialog answer 5f0c2a4e-8b1d-4c3a-9e7f-2d6b1a0c9e11 'reply text'
+```
+
+`dialog` (or `dialog show`) reads the open `alert`, `confirm` or `prompt` of the selected tab. `--json` prints bare `null` or `{"id":"UUID","type":"alert|confirm|prompt","text":"...","origin":"https://..."}`; without `--json` the CLI prints `No open dialog` or the type, ID and origin, then the text. `origin` is the committed top-level origin of the tab, not proof of the calling frame. A reply names the dialog ID: `accept` presses OK (a prompt returns its default text), `dismiss` presses Cancel, and `answer` sends prompt text, which can be empty. The daemon rejects a stale ID; the CLI prints its error and never retries or resubmits. Only the Agent tab that the calling Pi session created can be served; ordinary tabs and Enpass are excluded. Both commands need the daemon's `dialog` and `dialog_reply` capabilities. Chromium and WPE reject `dialog` before any browser connection. See [the dialog contract](docs/specs/page-dialogs.md).
+
 ## Secrets Broker integration
 
 `browser-cli` uses published `secrets-broker-client` v0.3.0, pinned to exact git revision `9439cfa62098a6213daa466f69449bc8a99805fc`, for socket framing and protocol transport. It never opens the credential store or accepts credential values as arguments. The broker service listens on `/run/secrets-broker/broker.sock` by default.

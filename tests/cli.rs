@@ -801,6 +801,22 @@ fn enpass_fill_rejects_missing_targets_invalid_origins_and_other_backends() {
     std::fs::remove_dir_all(runtime).unwrap();
 }
 
+#[test]
+fn dialog_is_rejected_by_chromium_and_wpe() {
+    for backend in ["chromium", "wpe"] {
+        for action in [&["dialog"][..], &["dialog", "accept", "id"]] {
+            let mut args = vec!["--browser", backend, "--port", "1", "--tab", "9"];
+            args.extend(action);
+            let output = browser_cli(&args, &[]);
+            assert!(!output.status.success(), "{backend} {action:?}");
+            assert_eq!(
+                String::from_utf8_lossy(&output.stderr).trim(),
+                "Error: dialog requires --browser browser or --browser agent"
+            );
+        }
+    }
+}
+
 fn assert_enpass_request(reader: &mut impl BufRead, origin: &str, account: &str, instance: &str) {
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();

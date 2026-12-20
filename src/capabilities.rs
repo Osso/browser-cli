@@ -100,6 +100,11 @@ const DAEMON_COMMANDS: &[(&str, &[&str])] = &[
     ("runtime_exceptions", &["runtime exceptions"]),
     ("failed_requests", &["failed-requests"]),
     ("enpass_fill", &["enpass-fill"]),
+    ("dialog", &["dialog", "dialog show"]),
+    (
+        "dialog_reply",
+        &["dialog accept", "dialog dismiss", "dialog answer"],
+    ),
 ];
 
 fn daemon_commands(advertised: &[String], allow_eval: bool) -> BTreeSet<&'static str> {
