@@ -334,19 +334,17 @@ fn dialog_exchanges(command: &str, argument: &str, response: Value) -> [(Value, 
 
 #[tokio::test]
 async fn daemon_dialog_show_prints_the_open_dialog_or_null() {
-    let open =
-        json!({"id":DIALOG_ID,"type":"prompt","text":"Name?","origin":"https://example.test"});
+    // Contract field order; the CLI prints the object in this order.
+    let open = format!(
+        r#"{{"id":"{DIALOG_ID}","type":"prompt","text":"Name?","origin":"https://example.test"}}"#
+    );
     let cases: &[(&[&str], String, &str)] = &[
         (&["--json", "dialog"], "null".into(), "null"),
         (&["dialog", "show"], "null".into(), "No open dialog"),
-        (
-            &["--json", "dialog", "show"],
-            open.to_string(),
-            &open.to_string(),
-        ),
+        (&["--json", "dialog", "show"], open.clone(), &open),
         (
             &["dialog"],
-            open.to_string(),
+            open.clone(),
             &format!("prompt {DIALOG_ID} https://example.test\nName?"),
         ),
     ];
