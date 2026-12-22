@@ -15,6 +15,9 @@ pub(crate) struct DownloadsArgs {
     /// Deadline for --wait in milliseconds (default 30000)
     #[arg(long, requires = "wait", value_parser = clap::value_parser!(u64).range(1..))]
     timeout_ms: Option<u64>,
+    /// Wait for a download newer than this ID; older ones do not end the wait
+    #[arg(long, requires = "wait", value_name = "ID")]
+    after: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -50,7 +53,7 @@ pub(super) async fn run(
     let settled = async {
         loop {
             let downloads = read().await?;
-            if is_settled(&downloads) {
+            if is_settled(newer_than(&downloads, args.after.as_deref())?) {
                 return anyhow::Ok(downloads);
             }
             sleep(POLL_INTERVAL).await;
@@ -73,6 +76,18 @@ async fn read_downloads(
         .as_str()
         .context("Browser downloads response is not text")?;
     serde_json::from_str(text).context("Invalid browser downloads response")
+}
+
+/// A server can start a download after the click reply, so an older finished one proves nothing.
+fn newer_than<'a>(downloads: &'a [Download], after: Option<&str>) -> Result<&'a [Download]> {
+    let Some(id) = after else {
+        return Ok(downloads);
+    };
+    let position = downloads
+        .iter()
+        .position(|download| download.id == id)
+        .with_context(|| format!("Unknown download {id}"))?;
+    Ok(&downloads[position + 1..])
 }
 
 fn is_settled(downloads: &[Download]) -> bool {
@@ -112,13 +127,19 @@ fn print_downloads(downloads: &[Download], json: bool) -> Result<()> {
 
 fn describe(download: &Download) -> String {
     let Download {
-        url, path, bytes, ..
+        id,
+        url,
+        path,
+        bytes,
+        ..
     } = download;
     match download.state {
-        DownloadState::InProgress => format!("… {path} ({bytes} bytes so far) from {url}"),
-        DownloadState::Finished => format!("✓ {path} ({bytes} bytes) from {url}"),
+        DownloadState::InProgress => {
+            format!("… [{id}] {path} ({bytes} bytes so far) from {url}")
+        }
+        DownloadState::Finished => format!("✓ [{id}] {path} ({bytes} bytes) from {url}"),
         DownloadState::Failed => format!(
-            "✗ {url}: {}",
+            "✗ [{id}] {url}: {}",
             download.error.as_deref().unwrap_or("unknown reason")
         ),
     }

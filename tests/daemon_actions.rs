@@ -585,3 +585,29 @@ async fn daemon_downloads_wait_fails_for_a_failed_download() {
         );
     }
 }
+
+#[tokio::test]
+async fn daemon_downloads_wait_after_ignores_the_older_download() {
+    let old = download("finished", 3, Value::Null);
+    let mut new = old.clone();
+    new["id"] = json!("d2");
+    let both = json!([old, new]);
+    let exchanges = [
+        downloads_exchange(json!([old])),
+        downloads_exchange(both.clone()),
+    ];
+    let wait = |id| ["--json", "downloads", "--wait", "--after", id];
+    for (backend, socket_dir) in BACKENDS {
+        let daemon = FakeDaemon::bind(backend, socket_dir);
+        let output = daemon.exchange_sequence(&wait("d1"), &exchanges).await;
+        assert_eq!(parse_stdout_json(output), both, "{backend}");
+        let output = daemon
+            .exchange_sequence(&wait("gone"), &exchanges[..1])
+            .await;
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap(),
+            "Error: Unknown download gone\n",
+            "{backend}"
+        );
+    }
+}

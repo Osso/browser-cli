@@ -9,7 +9,7 @@ Unchecked items need proof with the installed builds on both hosts.
 ### Key combinations
 
 - [ ] `press` accepts `Modifier+...+Key` with Control/Ctrl, Shift, Alt and Meta/Super, case-insensitive, and any key that works alone. The page sees the matching modifier state.
-- [ ] Keys reach only the page, never Browser's own shortcuts. They must not read or change the user's system clipboard; a combination that would do so fails with `unsupported key`.
+- [ ] Keys reach only the page, never Browser's own shortcuts. Clipboard keys fail with `unsupported key`: Control with c, x, v or Insert, and Shift with Insert or Delete, also with more modifiers. All tabs share the engine clipboard, so they could paste text that the user copied in another tab.
 
 ### Opened tabs
 
@@ -28,6 +28,7 @@ Unchecked items need proof with the installed builds on both hosts.
 - [ ] Browser saves a download from an Agent tab to its user's XDG download directory under a free name. It never overwrites or opens a file. The path is on the daemon's host.
 - [ ] `downloads` lists the newest 32 downloads of the selected tab, oldest first, with path, byte count and state. `--json` prints `id`, `url`, `path`, `state` (`in_progress`, `finished`, `failed`), `bytes` and `error`. URLs omit user information, query and fragment.
 - [ ] `downloads --wait` returns when the tab has at least one download and none is in progress. It fails if the newest one failed, or after `--timeout-ms` (default 30000).
+- [ ] A slow server can start an attachment after the click reply. `--wait --after ID` ignores the download with that ID and older ones, so an earlier finished download does not end the wait. An unknown ID fails.
 
 ### Full-page screenshots
 
