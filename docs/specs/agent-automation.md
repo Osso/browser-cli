@@ -15,7 +15,7 @@ Unchecked items still need acceptance evidence on one or more backends. Use `bro
 - [x] Distinguish a navigation request from arrival. A delayed navigation must not pair a new URL with the previous document's title as proof of success.
 - [x] Check the actual recipient and page result in tests. Event dispatch alone does not prove that an application completed its operation. Do not replay a click to check it.
 
-VERIFIED on 2026-12-15 with Browser `0daf2e6` (aso desktop SHA-256 prefix `f70a0a18`, agent-server Agent `36027837`), installed CLI `19f900a` and the private-seat suite at `3978efc`, then independently on both hosts. Disabled click, covered click, read-only fill and fill with a duplicate selector each exited 1 without stdout and changed no value or click record. Their errors were `Browser click: disabled`, `Browser click: obstructed`, `Browser fill: not editable` and `Browser fill: ambiguous target`. Immediately after `open` of a page delayed 0.65 s, `get url` and `get title` described the new document. While an image was held, URL, `interactive` and text waits passed and `complete` expired after 350 ms. Hidden, missing and unmatched URL predicates expired. `--visible` passed only after showing the target and `--ready` only after a delayed enable. The daemon fixture did not test a moving target or an ambiguous click; Chromium and WPE tests cover those.
+VERIFIED on 2026-12-15 with Browser `0daf2e6` (aso desktop SHA-256 prefix `f70a0a18`, agent-server Agent `36027837`), installed CLI `19f900a` and the private-seat suite at `3978efc`, then independently on both hosts. Disabled click, covered click, read-only fill and fill with a duplicate selector each exited 1 without stdout and changed no value or click record. Their errors were `Browser click: disabled`, `Browser click: obstructed`, `Browser fill: not editable` and `Browser fill: ambiguous target`. Immediately after `open` of a page delayed 0.65 s, `get url` and `get title` described the new document. While an image was held, URL, `interactive` and text waits passed and `complete` expired after 350 ms. Hidden, missing and unmatched URL predicates expired. `--visible` passed only after showing the target and `--ready` only after a delayed enable. The daemon fixture does not test a moving target or an ambiguous click; Chromium and WPE tests cover those. A manual probe on 2026-12-22 on the aso Browser (SHA-256 prefix `c387ec77`) refused both without a page click: `not stable` and `ambiguous target`.
 
 ### P1 — Find and reuse the right control
 
@@ -122,7 +122,7 @@ WPE WebKit. The running desktop executable differed, but contained the same
 
 ## Known gaps (current cycle)
 
-- [x] Prove the agreed shared-tab error-console contract on both browser builds with the installed CLI. Verified on 2026-12-15 with Browser `519c71e`; see [runtime events](runtime-events.md#known-gaps-current-cycle). The explicit unavailable-capture error on a real view remains open.
+- [x] Prove the agreed shared-tab error-console contract on both browser builds with the installed CLI. Verified on 2026-12-15 with Browser `519c71e`; see [runtime events](runtime-events.md#known-gaps-current-cycle).
 - [x] Turn the private-seat survey cases into regression tests alongside each change. Record wrong-target actions, false successes, controls found, output bytes and commands per workflow.
 
 ## Out of scope

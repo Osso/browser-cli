@@ -31,7 +31,10 @@
 
 ## Known gaps (current cycle)
 
-- [ ] Session ownership, stale-ID rejection and the tab restriction are daemon behavior; the CLI fixtures only simulate the daemon.
+- [x] Check session ownership and stale-ID rejection against real daemons; the CLI fixtures only simulate them.
+- [ ] Check that a real daemon refuses ordinary desktop tabs and Enpass dialogs.
+
+VERIFIED on 2026-12-22 in private seats with a dummy signer, on the installed aso Browser (SHA-256 prefix `c387ec77`, CLI `fc497eb2`) and agent-server Agent (`771067b4`, CLI `f9d6285a`): alert, confirm, prompt answer and dismiss returned the expected values to the page. A used ID failed with `stale dialog`. Another Pi session's `dialog show` and `dialog accept` failed with `denied` and left the dialog open.
 
 ## Out of scope
 
