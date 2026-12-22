@@ -7,11 +7,22 @@ from tempfile import TemporaryDirectory
 
 PASSWORD = "synthetic-secret"
 REPORT = b"synthetic report\n" * 4096
+# All tabs share the engine clipboard, so these could expose text copied in another tab.
+CLIPBOARD_KEYS = (
+    "Control+c",
+    "ctrl+X",
+    "Control+v",
+    "Control+Shift+v",
+    "Control+Alt+c",
+    "Control+Insert",
+    "Shift+Insert",
+    "Shift+Delete",
+)
 FULL_WIDTH, FULL_HEIGHT = 1200, 3000
 TOP, BOTTOM = bytes((40, 112, 72)), bytes((64, 80, 160))
 
 PAGES = {
-    "keys.html": """<!doctype html><title>Keys</title><p id="arrived-keys">Keys</p>
+    "keys.html": """<!doctype html><title>Keys</title><p>Keys</p>
 <input id="first" value="first"><input id="second" value="second">
 <output id="focus">none</output><output id="keys"></output>
 <script>
@@ -24,15 +35,15 @@ document.addEventListener('keydown', event => {
     document.querySelector('#keys').textContent = keys.join(' ');
 });
 </script>""",
-    "opener.html": """<!doctype html><title>Opener</title><p id="arrived-opener">Opener</p>
+    "opener.html": """<!doctype html><title>Opener</title><p>Opener</p>
 <a id="blank" href="popup.html" target="_blank">New tab</a>
 <button id="script" onclick="window.open('popup.html')">Script</button>
 <button id="later" onclick="setTimeout(() => window.open('popup.html'), 700)">Later</button>
 <button id="plain" onclick="this.textContent = 'Done'">Plain</button>
 <button id="alert" onclick="alert('Synthetic alert')">Alert</button>
 <a id="away" href="popup.html">Away</a>""",
-    "popup.html": '<!doctype html><title>Popup</title><p id="arrived-popup">Popup page</p>',
-    "fields.html": f"""<!doctype html><title>Fields</title><p id="arrived-fields">Fields</p>
+    "popup.html": "<!doctype html><title>Popup</title><p>Popup page</p>",
+    "fields.html": f"""<!doctype html><title>Fields</title><p>Fields</p>
 <input id="name" value="initial" data-empty="">
 <textarea id="notes">Draft</textarea>
 <select id="country"><option value="it">Italy</option><option value="fr" selected>France</option></select>
@@ -50,13 +61,15 @@ for (const type of ['input', 'change'])
         document.querySelector('#events').textContent = events.join(' ');
     }});
 </script>""",
-    "downloads.html": """<!doctype html><title>Downloads</title><p id="arrived-downloads">Downloads</p>
-<a id="report" href="report.bin?private-query" download>Report</a>""",
+    "downloads.html": """<!doctype html><title>Downloads</title><p>Downloads</p>
+<a id="report" href="report.bin?private-query" download>Report</a>
+<a id="late" href="late.bin">Late</a>""",
     "report.bin": REPORT.decode(),
+    "late.bin": REPORT.decode(),
     "full.html": f"""<!doctype html><title>Full</title>
 <style>html {{ scrollbar-width: none; }} body {{ margin: 0; width: {FULL_WIDTH}px; height: {FULL_HEIGHT}px; }}
 div {{ position: absolute; left: 0; width: 100px; height: 40px; }}</style>
-<p id="arrived-full" style="margin: 0 0 0 200px">Full</p>
+<p style="margin: 0 0 0 200px">Full</p>
 <div style="top: 0; background: #287048"></div>
 <div style="top: {FULL_HEIGHT - 40}px; background: #4050a0"></div>
 <output id="scroll" style="position: absolute; top: 60px"></output>
@@ -96,9 +109,10 @@ def check_keys(page):
     page.text("#focus", "first")
     page.call("press", "Control+Shift+F9")
     page.call("press", "Alt+Meta+k")
-    page.text("#keys", "ctrl+a x shift+A shift+Tab ctrl+shift+F9 alt+meta+k")
-    for key in ("Hyper+a", "Control+", "Control+nokey"):
+    for key in ("Hyper+a", "Control+", "Control+nokey", *CLIPBOARD_KEYS):
         refused(page, "unsupported key", "press", key)
+    page.text("#keys", "ctrl+a x shift+A shift+Tab ctrl+shift+F9 alt+meta+k")
+    require(page.call("get", "value", "#second") == "xA", "A refused key changed text")
 
 
 def own_tab(page):
@@ -185,22 +199,28 @@ def check_downloads(page):
     directory = Path(os.environ["XDG_CONFIG_HOME"]).parent / "downloads"
     page.open("downloads.html")
     require(page.array("downloads") == [], "A new document has downloads")
-    paths = []
-    for count in (1, 2):
-        page.call("click", "#report")
-        rows = read_json(page, "downloads", "--wait", "--timeout-ms", "5000")
-        require(len(rows) == count, rows)
+    paths, after = [], ()
+    # The server delays the last response past the click reply.
+    for target, name in (
+        ("#report", "report.bin"),
+        ("#report", "report.bin"),
+        ("#late", "late.bin"),
+    ):
+        page.call("click", target)
+        rows = read_json(page, "downloads", "--wait", "--timeout-ms", "5000", *after)
+        require(len(rows) == len(paths) + 1, rows)
         row = rows[-1]
+        after = ("--after", row["id"])
         require(
             (row["state"], row["bytes"], row["error"])
             == ("finished", len(REPORT), None),
             row,
         )
-        require(row["url"] == f"{page.origin}/report.bin", row)
+        require(row["url"] == f"{page.origin}/{name}", row)
         path = Path(row["path"])
         require(path.parent == directory and path.read_bytes() == REPORT, row)
         paths.append(path)
-    require(paths[0].name == "report.bin" and paths[0] != paths[1], paths)
+    require(paths[0].name == "report.bin" and len(set(paths)) == 3, paths)
     files = sorted(directory.iterdir())
     require(files == sorted(paths), files)
 

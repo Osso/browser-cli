@@ -313,11 +313,12 @@ def serve_pages(tls):
                 self.send_response(204)
                 self.end_headers()
                 return
+            name = name.partition("?")[0]
             if name not in pages:
                 self.send_error(404)
                 return
             requests[name] += 1
-            if name == "clean.html":
+            if name in ("clean.html", "late.bin"):
                 sleep(0.65)
             if name == "pending.svg":
                 pending.set()
@@ -328,6 +329,10 @@ def serve_pages(tls):
 
         def end_headers(self):
             self.send_header("Cache-Control", "no-store")
+            if self.path == "/late.bin":
+                self.send_header(
+                    "Content-Disposition", 'attachment; filename="../../late.bin"'
+                )
             super().end_headers()
 
         def log_message(self, *_args):
