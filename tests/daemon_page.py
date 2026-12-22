@@ -27,6 +27,7 @@ from time import monotonic, sleep
 from uuid import uuid4
 
 import daemon_controls
+import daemon_results
 from tls_fixture import untrusted_origin
 
 SOCKETS = {
@@ -273,6 +274,7 @@ def serve_pages(tls):
 
     pages = {
         **daemon_controls.PAGES,
+        **daemon_results.PAGES,
         "native.html": NATIVE_PAGE,
         "captures.html": NATIVE_PAGE,
         "viewport.html": NATIVE_PAGE,
@@ -386,6 +388,15 @@ class Page:
         result = self.run(*args)
         require(result.returncode == 0, result)
         return result.stdout.strip()
+
+    def in_tab(self, tab, *args):
+        """Run one command in a tab that this session's page opened."""
+        session_command = self.command
+        self.command = [*session_command[:-2], "--tab", tab]
+        try:
+            return self.call(*args)
+        finally:
+            self.command = session_command
 
     def close(self):
         try:
@@ -808,6 +819,8 @@ def exercise(binary, backend, env, socket, failures, args, sessions):
                 )
             record_case(failures, "native actions", check_native, primary)
             record_case(failures, "screenshots", check_screenshots, primary)
+            for name, check in daemon_results.CASES:
+                record_case(failures, name, check, primary)
         finally:
             for name, page in (("primary", primary), ("second", second)):
                 if page.open_attempted and not args.diagnostics_only:

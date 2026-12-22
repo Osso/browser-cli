@@ -39,6 +39,12 @@ def launch(args):
         tempfile.TemporaryDirectory(prefix="private-bcli-signer-") as signer_home,
     ):
         out = Path(directory)
+        # Downloads must stay in the seat, never in the user's own directory.
+        (out / "downloads").mkdir()
+        (out / "config").mkdir()
+        (out / "config/user-dirs.dirs").write_text(
+            f'XDG_DOWNLOAD_DIR="{out}/downloads"\n'
+        )
         with Seat(
             [str(args.app)],
             out,
