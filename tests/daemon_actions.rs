@@ -611,3 +611,21 @@ async fn daemon_downloads_wait_after_ignores_the_older_download() {
         );
     }
 }
+
+#[tokio::test]
+async fn daemon_text_values_can_start_with_a_hyphen() {
+    let pair = r##"["#a","-2"]"##;
+    let option = json!({"target": "#a", "value": "-2"});
+    for (backend, socket_dir) in BACKENDS {
+        let daemon = FakeDaemon::bind(backend, socket_dir);
+        for (command, argument, stdout) in [
+            ("fill", json!(pair), "✓ fill\n"),
+            ("type", json!(pair), "✓ type\n"),
+            ("select", option.clone(), "✓ Selected\n"),
+        ] {
+            let request = json!({"tab": 9, "command": command, "argument": argument});
+            let args = [command, "#a", "-2"];
+            assert_stdout(&daemon, &args, request, "✓ Selected", stdout).await;
+        }
+    }
+}

@@ -129,7 +129,11 @@ enum Command {
     /// Click a unique CSS, role/name or reference target
     Click { selector: String },
     /// Select one enabled option by exact value
-    Select { selector: String, value: String },
+    Select {
+        selector: String,
+        #[arg(allow_hyphen_values = true)]
+        value: String,
+    },
     /// Check a checkbox unless it is already checked
     Check { selector: String },
     /// Clear a checkbox unless it is already clear
@@ -144,9 +148,17 @@ enum Command {
         pixels: i32,
     },
     /// Type text into an element
-    Type { selector: String, text: String },
+    Type {
+        selector: String,
+        #[arg(allow_hyphen_values = true)]
+        text: String,
+    },
     /// Clear and fill an element. Chromium also accepts a file input path.
-    Fill { selector: String, text: String },
+    Fill {
+        selector: String,
+        #[arg(allow_hyphen_values = true)]
+        text: String,
+    },
     /// Attach files to a file input by path
     Attach {
         selector: String,

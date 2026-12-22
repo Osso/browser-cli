@@ -8,7 +8,7 @@ Unchecked items need proof with the installed builds on both hosts.
 
 ### Key combinations
 
-- [ ] `press` accepts `Modifier+...+Key` with Control/Ctrl, Shift, Alt and Meta/Super, case-insensitive, and any key that works alone. The page sees the matching modifier state.
+- [ ] `press` accepts `Modifier+...+Key` with Control/Ctrl, Shift, Alt and Meta/Super, case-insensitive, and any key that works alone. The page sees the matching modifier state. Shift makes a letter uppercase but does not translate digits or symbols: `Shift+1` sends `1` with Shift held.
 - [ ] Keys reach only the page, never Browser's own shortcuts. Clipboard keys fail with `unsupported key`: Control with c, x, v or Insert, and Shift with Insert or Delete, also with more modifiers. All tabs share the engine clipboard, so they could paste text that the user copied in another tab.
 
 ### Opened tabs
@@ -20,7 +20,7 @@ Unchecked items need proof with the installed builds on both hosts.
 
 - [ ] `get value`, `get attr` and `get html` need exactly one match. They fail for a missing, ambiguous or stale target; hidden elements are allowed. `get html` returns innerHTML.
 - [ ] `get attr` prints an empty line for an absent attribute; `--json` prints `null`, so it differs from an empty string.
-- [ ] A password never reaches the CLI: `get value`, and `get attr` for `value`, fail with `denied` on a password input, and `get html` omits its value attribute. Enpass fills would otherwise become readable.
+- [ ] Field reads do not return passwords: `get value`, and `get attr` for `value`, fail with `denied` on a password input, and `get html` omits its value attribute. This prevents accidental reads; it is not a security boundary. `eval` can read a password field: the CLI offers it on `--browser browser`, and both daemons accept it when signed.
 - [ ] `fill` sets a range slider and fires input and change events. If the slider cannot hold exactly that value, it fails and changes nothing.
 
 ### Downloads
@@ -32,7 +32,7 @@ Unchecked items need proof with the installed builds on both hosts.
 
 ### Full-page screenshots
 
-- [ ] `screenshot --full` captures the whole document without changing scroll position, viewport or DOM. A page that is too large fails; the image is never cropped.
+- [ ] `screenshot --full` captures the whole document without changing scroll position, viewport or DOM. A page above 64 million image pixels fails; the image is never cropped.
 
 ### Backends
 
