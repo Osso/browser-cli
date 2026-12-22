@@ -144,6 +144,27 @@ On `--browser browser`, `eval` runs JavaScript in a separate WebKit world on the
 
 **Compatibility status:** The normal browser and installed CLI have been tested together for tab discovery, direct ID access, session switching, reading URL/title/text, and filling and clicking on a background page. Live-browser compatibility is checked by the browser repository's scripts. CLI fake-socket tests cover `--browser agent` socket selection, `$BROWSER_CLI_BROWSER`, isolated `browser`/`agent` session bindings, tab creation (`tabs new` and `open` auto-create/rebind), `screenshot`, `back`, `forward`, `reload`, `get count`, `wait`, `snapshot --interactive --compact`, and (for `--browser browser` only) `eval`. `snapshot --interactive --compact` currently returns DOM control labels and selectors, not the standard accessibility snapshot. `runtime console` and `runtime exceptions` require a daemon with [current-document event capture](docs/specs/runtime-events.md). Use `--json` to get the array and source locations. An older daemon reports an error, not an empty capture. `--reload` and `--wait-ms` are Chromium-only. Secrets Broker integration requires Chromium. These are gaps relative to [the existing browser-cli commands](src/commands.rs), not a different command contract.
 
+### Keys, opened tabs, field reads and downloads
+
+These need a daemon that lists them in `capabilities`. See [the contract and limits](docs/specs/daemon-page-commands.md).
+
+```bash
+browser-cli --session research press Control+a             # also Shift+Tab, Alt+Meta+k
+browser-cli --session research --json click '#open'        # {"opened":[{"id":12,...}]}
+browser-cli --tab 12 get title                             # act on the opened tab
+browser-cli --session research get value '#country'
+browser-cli --session research --json get attr '#a' href   # null if absent
+browser-cli --session research get html '#summary'
+browser-cli --session research fill '#volume' 8            # range slider
+browser-cli --session research downloads --wait            # then --wait --after ID for the next one
+browser-cli --session research screenshot --full --format png page.png
+```
+
+- `click` does not move the session to a tab that it opened. Close that tab with `--tab ID close`.
+- Clipboard keys such as `Control+v` fail with `unsupported key`, because all tabs share the engine clipboard.
+- `get value`, `get attr` and `get html` do not return passwords. This prevents accidental reads; `eval` can still read the page.
+- Downloads go to the daemon user's XDG download directory, on the daemon's host. Existing files are never overwritten.
+
 ### Signed daemon operations
 
 Every request to `--browser browser` or `--browser agent` is signed. For each request, the CLI runs `pi server capability sign --verifier browser` with four operation keys: `command`, `tab` (the request's tab ID, `0` for `list`, `new` and `capabilities`), `instance` (or `none`) and `argument` (lowercase hex SHA-256 of the exact argument text). Pi server identifies the calling session itself and signs only when that session has browser use enabled (a per-session flag, default off, separate from computer use). The token is valid once, for at most 60 seconds. It goes only into the request body, never into arguments, output or errors; the CLI holds no key. A process that no Pi session started gets no token and cannot use the daemons.

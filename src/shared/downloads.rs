@@ -134,6 +134,7 @@ fn describe(download: &Download) -> String {
         ..
     } = download;
     match download.state {
+        DownloadState::InProgress if path.is_empty() => format!("… [{id}] starting from {url}"),
         DownloadState::InProgress => {
             format!("… [{id}] {path} ({bytes} bytes so far) from {url}")
         }

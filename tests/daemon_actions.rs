@@ -562,6 +562,17 @@ async fn daemon_downloads_wait_polls_until_the_file_is_complete() {
             "No downloads\n",
             "{backend}"
         );
+        // Browser knows no path until WebKit asks for a destination.
+        let mut starting = download("in_progress", 0, Value::Null);
+        starting["path"] = json!("");
+        let output = daemon
+            .exchange_sequence(&["downloads"], &[downloads_exchange(json!([starting]))])
+            .await;
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "… [d1] starting from https://example.test/file.bin\n",
+            "{backend}"
+        );
     }
 }
 

@@ -13,7 +13,7 @@ Unchecked items need proof with the installed builds on both hosts.
 
 ### Opened tabs
 
-- [ ] `click` prints `✓ Clicked`, then one `Opened tab [ID] TITLE - URL` line for each tab that the click opened. `--json` prints `{"opened":[...]}`. Use the ID with `--tab`; the session stays on its own tab.
+- [ ] `click` prints `✓ Clicked`, then one `Opened tab [ID] TITLE - URL` line for each tab that the click opened. `click` and `press` reply after the page has handled the input, or at once for a dialog, a navigation or a closing tab. A page that stays busy gets its reply after 1 s; a tab that it opens later appears only in `tabs list`. `--json` prints `{"opened":[...]}`. Use the ID with `--tab`; the session stays on its own tab.
 - [ ] `--json tabs list` adds `opener`, the ID of the tab that opened this one, so a tab that opens later can be found. Other tabs have no `opener`.
 
 ### Field reads and range sliders
@@ -25,8 +25,9 @@ Unchecked items need proof with the installed builds on both hosts.
 
 ### Downloads
 
-- [ ] Browser saves a download from an Agent tab to its user's XDG download directory under a free name. It never overwrites or opens a file. The path is on the daemon's host.
-- [ ] `downloads` lists the newest 32 downloads of the selected tab, oldest first, with path, byte count and state. `--json` prints `id`, `url`, `path`, `state` (`in_progress`, `finished`, `failed`), `bytes` and `error`. URLs omit user information, query and fragment.
+- [ ] Browser saves a download from an Agent tab to its user's XDG download directory under a free name. It never overwrites or opens a file. The path is on the daemon's host; on agent-server, managed projects run as other users and cannot read it. A link to a type that WebKit cannot display also downloads.
+- [ ] `downloads` lists the newest 32 downloads of the selected tab, oldest first, with path, byte count and state. `--json` prints `id`, `url`, `path`, `state` (`in_progress`, `finished`, `failed`), `bytes` and `error`. URLs omit user information, query and fragment; `data:` and `blob:` URLs show only the scheme. `path` is empty until WebKit asks for a destination, and stays empty if no download directory is configured. The list survives navigation but not a sleeping or closed tab.
+- [ ] A response that ends before its Content-Length is `failed`. Browser cannot detect this for a compressed or chunked response unless WebKit reports it.
 - [ ] `downloads --wait` returns when the tab has at least one download and none is in progress. It fails if the newest one failed, or after `--timeout-ms` (default 30000).
 - [ ] A slow server can start an attachment after the click reply. `--wait --after ID` ignores the download with that ID and older ones, so an earlier finished download does not end the wait. An unknown ID fails.
 
