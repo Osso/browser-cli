@@ -309,7 +309,7 @@ def serve_pages(tls):
             if name.startswith("unavailable?"):
                 self.send_error(503, "private-response")
                 return
-            if name == "favicon.ico":
+            if name in ("favicon.ico", "no-content"):
                 self.send_response(204)
                 self.end_headers()
                 return

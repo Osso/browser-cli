@@ -63,7 +63,10 @@ for (const type of ['input', 'change'])
 </script>""",
     "downloads.html": """<!doctype html><title>Downloads</title><p>Downloads</p>
 <a id="report" href="report.bin?private-query" download>Report</a>
-<a id="late" href="late.bin">Late</a>""",
+<a id="late" href="late.bin">Late</a>
+<a id="nothing" href="no-content">Nothing</a>
+<button id="count" onclick="this.textContent = ++clicks">0</button>
+<script>let clicks = 0;</script>""",
     "report.bin": REPORT.decode(),
     "late.bin": REPORT.decode(),
     "full.html": f"""<!doctype html><title>Full</title>
@@ -223,6 +226,14 @@ def check_downloads(page):
     require(paths[0].name == "report.bin" and len(set(paths)) == 3, paths)
     files = sorted(directory.iterdir())
     require(files == sorted(paths), files)
+
+    # Neither the attachment above nor a 204 replaces the document.
+    page.call("click", "#count")
+    page.text("#count", "1")
+    page.call("click", "#nothing")
+    page.call("wait", "500")
+    page.call("click", "#count")
+    page.text("#count", "2")
 
 
 def check_full(page):
