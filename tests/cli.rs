@@ -802,16 +802,23 @@ fn enpass_fill_rejects_missing_targets_invalid_origins_and_other_backends() {
 }
 
 #[test]
-fn dialog_is_rejected_by_chromium_and_wpe() {
+fn daemon_only_commands_are_rejected_by_chromium_and_wpe() {
     for backend in ["chromium", "wpe"] {
-        for action in [&["dialog"][..], &["dialog", "accept", "id"]] {
+        for action in [
+            &["dialog"][..],
+            &["dialog", "accept", "id"],
+            &["downloads", "--wait"],
+        ] {
             let mut args = vec!["--browser", backend, "--port", "1", "--tab", "9"];
             args.extend(action);
             let output = browser_cli(&args, &[]);
             assert!(!output.status.success(), "{backend} {action:?}");
             assert_eq!(
                 String::from_utf8_lossy(&output.stderr).trim(),
-                "Error: dialog requires --browser browser or --browser agent"
+                format!(
+                    "Error: {} requires --browser browser or --browser agent",
+                    action[0]
+                )
             );
         }
     }
@@ -1516,25 +1523,6 @@ fn agent_screenshot_transcodes_png_payload_to_valid_jpeg_file() {
             &payload,
         );
     });
-
-    let full = browser_cli(
-        &[
-            "--browser",
-            "agent",
-            "--tab",
-            "9",
-            "screenshot",
-            "--full",
-            out_path.to_str().unwrap(),
-        ],
-        &env,
-    );
-    assert!(!full.status.success());
-    assert!(
-        String::from_utf8_lossy(&full.stderr).contains("--full screenshot is not supported"),
-        "{}",
-        String::from_utf8_lossy(&full.stderr)
-    );
 
     let output = browser_cli(
         &[

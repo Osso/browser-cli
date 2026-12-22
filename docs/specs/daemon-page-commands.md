@@ -1,0 +1,54 @@
+# Daemon page commands
+
+Key combinations, opened tabs, field reads, downloads and full-page screenshots on `--browser browser` and `--browser agent`. Browser performs each operation in the selected Agent tab; the CLI signs the request and prints the result. User-approved on 2026-12-22.
+
+## What it must do
+
+Unchecked items need proof with the installed builds on both hosts.
+
+### Key combinations
+
+- [ ] `press` accepts `Modifier+...+Key` with Control/Ctrl, Shift, Alt and Meta/Super, case-insensitive, and any key that works alone. The page sees the matching modifier state.
+- [ ] Keys reach only the page, never Browser's own shortcuts. They must not read or change the user's system clipboard; a combination that would do so fails with `unsupported key`.
+
+### Opened tabs
+
+- [ ] `click` prints `✓ Clicked`, then one `Opened tab [ID] TITLE - URL` line for each tab that the click opened. `--json` prints `{"opened":[...]}`. Use the ID with `--tab`; the session stays on its own tab.
+- [ ] `--json tabs list` adds `opener`, the ID of the tab that opened this one, so a tab that opens later can be found. Other tabs have no `opener`.
+
+### Field reads and range sliders
+
+- [ ] `get value`, `get attr` and `get html` need exactly one match. They fail for a missing, ambiguous or stale target; hidden elements are allowed. `get html` returns innerHTML.
+- [ ] `get attr` prints an empty line for an absent attribute; `--json` prints `null`, so it differs from an empty string.
+- [ ] A password never reaches the CLI: `get value`, and `get attr` for `value`, fail with `denied` on a password input, and `get html` omits its value attribute. Enpass fills would otherwise become readable.
+- [ ] `fill` sets a range slider and fires input and change events. If the slider cannot hold exactly that value, it fails and changes nothing.
+
+### Downloads
+
+- [ ] Browser saves a download from an Agent tab to its user's XDG download directory under a free name. It never overwrites or opens a file. The path is on the daemon's host.
+- [ ] `downloads` lists the newest 32 downloads of the selected tab, oldest first, with path, byte count and state. `--json` prints `id`, `url`, `path`, `state` (`in_progress`, `finished`, `failed`), `bytes` and `error`. URLs omit user information, query and fragment.
+- [ ] `downloads --wait` returns when the tab has at least one download and none is in progress. It fails if the newest one failed, or after `--timeout-ms` (default 30000).
+
+### Full-page screenshots
+
+- [ ] `screenshot --full` captures the whole document without changing scroll position, viewport or DOM. A page that is too large fails; the image is never cropped.
+
+### Backends
+
+- [x] Chromium and WPE reject `downloads` before any browser connection.
+
+## Implementation inventory
+
+- `src/shared.rs` — requests, click and attribute output, tab openers.
+- `src/shared/downloads.rs` — `downloads` output and waiting.
+- `src/capabilities.rs` — `press_modifiers`, `value`, `attr`, `html`, `downloads`, `screenshot_full`.
+- Browser `src/shared_tab.rs`, `src/engine/shared_view.rs`, `assets/shared_page.js` — operations.
+
+## Tests asserting this spec
+
+- `tests/daemon_actions.rs` — simulated daemon: exact requests, opened tabs, openers, absent attributes, download waiting and failure.
+- `tests/cli.rs` — Chromium and WPE rejection.
+
+## Out of scope
+
+- Ordinary desktop tabs, WPE WebDriver, and JavaScript dialogs in tabs that a page opened.

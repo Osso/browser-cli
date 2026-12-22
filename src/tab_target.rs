@@ -116,6 +116,7 @@ mod tests {
             url: url.to_string(),
             r#type: "page".to_string(),
             web_socket_debugger_url: Some(format!("ws://127.0.0.1:9222/devtools/page/{id}")),
+            opener: None,
         }
     }
 

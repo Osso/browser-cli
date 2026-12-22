@@ -6,7 +6,10 @@ use tokio::net::UnixStream;
 use tokio::time::{Duration, timeout};
 
 use crate::{Command, DialogCommand, GetCommand, TabsCommand};
+mod downloads;
 mod signing;
+
+pub(crate) use downloads::DownloadsArgs;
 
 const BROWSER_SOCKET_RELATIVE_PATH: &str = "browser/shared-tab.sock";
 const AGENT_SOCKET_RELATIVE_PATH: &str = "browser-agent/shared-tab.sock";
@@ -71,6 +74,14 @@ struct BrowserTab {
     url: String,
     loaded: bool,
     instance: String,
+    /// The tab whose page opened this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    opener: Option<u64>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct ClickResult {
+    opened: Vec<BrowserTab>,
 }
 
 fn socket_path(backend: SharedBackend, runtime_dir: Option<std::ffi::OsString>) -> Result<PathBuf> {
@@ -160,6 +171,7 @@ pub async fn run(
         Command::Find { query } => search(backend, selection, &query, json).await,
         Command::Runtime { action } => read_runtime(backend, selection, action, json).await,
         Command::Dialog { action } => dialog(backend, selection, action, json).await,
+        Command::Downloads(args) => downloads::run(backend, selection, args, json).await,
         Command::FailedRequests { wait_ms } => {
             if wait_ms.is_some() {
                 bail!("--wait-ms requires --browser chromium");
@@ -358,15 +370,10 @@ async fn take_screenshot(
     args: crate::screenshot::ScreenshotArgs,
 ) -> Result<()> {
     args.validate()?;
-    if args.full {
-        bail!(
-            "--full screenshot is not supported by --browser {}",
-            backend.flag_name()
-        );
-    }
     let (command, argument) = match args.element.as_deref() {
         Some(target) => ("screenshot_element", target),
         None if args.annotate => ("screenshot_annotated", ""),
+        None if args.full => ("screenshot_full", ""),
         None => ("screenshot", ""),
     };
     let (tab, instance) = resolve_tab(backend, selection).await?;
@@ -578,6 +585,8 @@ fn print_page_result(name: &str, result: &serde_json::Value, json: bool) -> Resu
             println!("✓ {}", navigation_label(name));
         }
         "count" => println!("{}", parse_element_count(result)?),
+        "click" => print_click(result, json)?,
+        "attr" => print_attribute(result, json)?,
         "eval" => {
             let text = result
                 .as_str()
@@ -595,6 +604,38 @@ fn print_page_result(name: &str, result: &serde_json::Value, json: bool) -> Resu
                 println!("{text}");
             }
         }
+    }
+    Ok(())
+}
+
+fn print_click(result: &serde_json::Value, json: bool) -> Result<()> {
+    let text = result
+        .as_str()
+        .context("Browser click response is not text")?;
+    let click: ClickResult = serde_json::from_str(text)
+        .context("The click was sent, but Browser returned an invalid click result")?;
+    if json {
+        println!("{}", serde_json::to_string(&click)?);
+        return Ok(());
+    }
+    println!("✓ Clicked");
+    for tab in &click.opened {
+        println!("Opened tab [{}] {} - {}", tab.id, tab.title, tab.url);
+    }
+    Ok(())
+}
+
+/// Text output prints an absent attribute as an empty line; `--json` prints `null`.
+fn print_attribute(result: &serde_json::Value, json: bool) -> Result<()> {
+    let text = result
+        .as_str()
+        .context("Browser attr response is not text")?;
+    let value: Option<String> =
+        serde_json::from_str(text).context("Invalid browser attr response")?;
+    if json {
+        println!("{}", serde_json::to_string(&value)?);
+    } else {
+        println!("{}", value.unwrap_or_default());
     }
     Ok(())
 }
@@ -637,6 +678,7 @@ async fn list_tabs(
             url: item.url.clone(),
             r#type: "page".to_string(),
             web_socket_debugger_url: None,
+            opener: item.opener.map(|id| id.to_string()),
         })
         .collect::<Vec<_>>();
     let selected = selected.map(|id| id.to_string());
@@ -758,7 +800,7 @@ fn command_request(backend: SharedBackend, command: Command) -> Result<(&'static
         Command::Forward => ("forward", String::new()),
         Command::Reload => ("reload", String::new()),
         Command::Close => ("close", String::new()),
-        Command::Get { what } => get_request(backend, what)?,
+        Command::Get { what } => get_request(what),
         Command::Eval { script } if backend == SharedBackend::Browser => ("eval", script),
         Command::Snapshot(args) if args.actionable() => {
             let argument = if args.scope.is_some() || args.diff {
@@ -818,16 +860,17 @@ fn enpass_argument(origin: &str, username: &str) -> Result<String> {
     Ok(serde_json::json!({"origin": origin, "username": username}).to_string())
 }
 
-fn get_request(backend: SharedBackend, what: GetCommand) -> Result<(&'static str, String)> {
+fn get_request(what: GetCommand) -> (&'static str, String) {
     match what {
-        GetCommand::Url => Ok(("url", String::new())),
-        GetCommand::Title => Ok(("title", String::new())),
-        GetCommand::Text { selector } => Ok(("text", selector.unwrap_or_default())),
-        GetCommand::Count { selector } => Ok(("count", selector)),
-        _ => bail!(
-            "Command is not supported by --browser {}",
-            backend.flag_name()
-        ),
+        GetCommand::Url => ("url", String::new()),
+        GetCommand::Title => ("title", String::new()),
+        GetCommand::Text { selector } => ("text", selector.unwrap_or_default()),
+        GetCommand::Count { selector } => ("count", selector),
+        GetCommand::Value { selector } => ("value", selector),
+        GetCommand::Html { selector } => ("html", selector),
+        GetCommand::Attr { selector, name } => {
+            ("attr", serde_json::json!([selector, name]).to_string())
+        }
     }
 }
 
@@ -1019,7 +1062,7 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_argument_is_empty_and_get_html_is_unsupported() {
+    fn actionable_snapshot_argument_is_empty() {
         let request = command_request(
             SharedBackend::Browser,
             Command::Snapshot(crate::SnapshotArgs {
@@ -1036,17 +1079,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(request, ("snapshot", String::new()));
-        assert!(
-            command_request(
-                SharedBackend::Browser,
-                Command::Get {
-                    what: GetCommand::Html {
-                        selector: "main".into(),
-                    },
-                },
-            )
-            .is_err()
-        );
     }
 
     #[test]

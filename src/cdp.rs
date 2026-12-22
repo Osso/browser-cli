@@ -25,6 +25,9 @@ pub struct TargetJson {
     pub r#type: String,
     #[serde(rename = "webSocketDebuggerUrl")]
     pub web_socket_debugger_url: Option<String>,
+    /// Daemon tabs only: the tab whose page opened this one.
+    #[serde(skip)]
+    pub opener: Option<String>,
 }
 
 /// Longest wait for Chrome to answer one request. Chrome can leave a request

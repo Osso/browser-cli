@@ -245,7 +245,11 @@ async fn each_request_is_signed_with_its_own_command_tab_instance_and_argument()
         let click = json!({"tab": 9, "instance": "i1", "command": "click", "argument": "#go"});
         let url = json!({"tab": 9, "instance": "i1", "command": "url", "argument": ""});
         for (args, request, result) in [
-            (&["--session", "s", "click", "#go"][..], click, "clicked"),
+            (
+                &["--session", "s", "click", "#go"][..],
+                click,
+                r#"{"opened":[]}"#,
+            ),
             (
                 &["--session", "s", "get", "url"][..],
                 url,

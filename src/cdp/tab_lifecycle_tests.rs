@@ -151,6 +151,7 @@ fn start_pages_are_only_new_tab_and_blank_pages() {
         url: url.to_string(),
         r#type: "page".to_string(),
         web_socket_debugger_url: None,
+        opener: None,
     };
     let launch_tabs = [
         page("NTP", "chrome://newtab/"),

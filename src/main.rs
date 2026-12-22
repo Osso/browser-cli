@@ -112,6 +112,8 @@ enum Command {
         #[command(subcommand)]
         action: Option<DialogCommand>,
     },
+    /// List files downloaded by the selected tab (browser/agent only)
+    Downloads(shared::DownloadsArgs),
     /// Navigate to a URL
     #[command(visible_alias = "goto", visible_alias = "navigate")]
     Open { url: String },
@@ -151,7 +153,7 @@ enum Command {
         #[arg(required = true)]
         files: Vec<String>,
     },
-    /// Press a key
+    /// Press a key. On browser/agent also a combination such as Control+a or Shift+Tab
     #[command(visible_alias = "key")]
     Press { key: String },
     /// Capture the viewport, an element, or an annotated view (default JPEG quality 15)
@@ -457,10 +459,20 @@ async fn main() -> Result<()> {
     {
         bail!("enpass-fill requires --browser browser");
     }
-    if matches!(cli.command, Command::Dialog { .. }) && daemon_backend(backend).is_none() {
-        bail!("dialog requires --browser browser or --browser agent");
+    if let Some(name) = daemon_only_command(&cli.command)
+        && daemon_backend(backend).is_none()
+    {
+        bail!("{name} requires --browser browser or --browser agent");
     }
     dispatch(cli, backend).await
+}
+
+fn daemon_only_command(command: &Command) -> Option<&'static str> {
+    match command {
+        Command::Dialog { .. } => Some("dialog"),
+        Command::Downloads(_) => Some("downloads"),
+        _ => None,
+    }
 }
 
 async fn dispatch(cli: Cli, backend: BrowserKind) -> Result<()> {

@@ -306,12 +306,16 @@ pub fn format_tab_list(
         let tabs: Vec<_> = targets
             .iter()
             .map(|target| {
-                serde_json::json!({
+                let mut row = serde_json::json!({
                     "title": target.title,
                     "url": target.url,
                     "id": target.id,
                     "selected": selected == Some(target.id.as_str()),
-                })
+                });
+                if let Some(opener) = &target.opener {
+                    row["opener"] = opener.as_str().into();
+                }
+                row
             })
             .collect();
         return Ok(format!("{}\n", serde_json::to_string_pretty(&tabs)?));

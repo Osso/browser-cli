@@ -149,6 +149,14 @@ async fn daemon_actions_forward_targets_and_print_text_results() {
             json!({"target": "", "x": 0, "y": 300}),
             "✓ Scrolled",
         ),
+        (
+            &["press", "Control+a"],
+            "press",
+            json!("Control+a"),
+            "✓ Pressed",
+        ),
+        (&["get", "value", "#a"], "value", json!("#a"), "Atlas"),
+        (&["get", "html", "#a"], "html", json!("#a"), "<b>Atlas</b>"),
         (&["close"], "close", json!(""), "✓ Closed"),
         (&["tabs", "close"], "close", json!(""), "✓ Closed"),
     ];
@@ -166,7 +174,7 @@ async fn daemon_actions_forward_targets_and_print_text_results() {
 }
 
 #[tokio::test]
-async fn daemon_element_and_annotated_screenshots_keep_the_supplied_png() {
+async fn daemon_element_annotated_and_full_screenshots_keep_the_supplied_png() {
     use base64::Engine;
     let mut cursor = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgb8(12, 7)
@@ -180,6 +188,7 @@ async fn daemon_element_and_annotated_screenshots_keep_the_supplied_png() {
         for (flags, command, argument) in [
             (vec!["--element", "@a"], "screenshot_element", "@a"),
             (vec!["--annotate"], "screenshot_annotated", ""),
+            (vec!["--full"], "screenshot_full", ""),
         ] {
             let mut args = vec!["screenshot", "--format", "png", path.to_str().unwrap()];
             args.extend(flags);
@@ -443,5 +452,136 @@ async fn daemon_click_relays_the_daemon_rule_verbatim() {
                 "{backend}"
             );
         }
+    }
+}
+
+async fn assert_stdout(
+    daemon: &FakeDaemon,
+    args: &[&str],
+    request: Value,
+    result: &str,
+    out: &str,
+) {
+    let response = json!({"ok": true, "result": result});
+    let output = daemon.exchange(args, request, response).await;
+    assert!(output.status.success(), "{args:?}: {output:?}");
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), out, "{args:?}");
+}
+
+#[tokio::test]
+async fn daemon_click_reports_the_tabs_it_opened() {
+    let popup = json!({
+        "id": 12, "title": "Popped", "url": "https://example.test/pop",
+        "loaded": true, "instance": "i1", "opener": 9
+    });
+    let opened = json!({"opened": [popup]}).to_string();
+    let request = json!({"tab": 9, "command": "click", "argument": "#pop"});
+    for (backend, socket_dir) in BACKENDS {
+        let daemon = FakeDaemon::bind(backend, socket_dir);
+        let click = ["click", "#pop"];
+        let none = r#"{"opened":[]}"#;
+        assert_stdout(&daemon, &click, request.clone(), none, "✓ Clicked\n").await;
+        let text = "✓ Clicked\nOpened tab [12] Popped - https://example.test/pop\n";
+        assert_stdout(&daemon, &click, request.clone(), &opened, text).await;
+        let args = ["--json", "click", "#pop"];
+        let response = json!({"ok": true, "result": opened});
+        let output = daemon.exchange(&args, request.clone(), response).await;
+        assert_eq!(parse_stdout_json(output), json!({"opened": [popup]}));
+    }
+}
+
+#[tokio::test]
+async fn daemon_tab_list_shows_the_opener() {
+    let row = |id: u64, opener: Value| {
+        json!({"id": id, "title": "T", "url": "https://example.test/", "loaded": true,
+            "instance": "i1", "opener": opener})
+    };
+    let rows = json!([row(9, Value::Null), row(12, json!(9))]).to_string();
+    for (backend, socket_dir) in BACKENDS {
+        let daemon = FakeDaemon::bind(backend, socket_dir);
+        let request = json!({"tab": 0, "command": "list", "argument": ""});
+        let response = json!({"ok": true, "result": rows});
+        let output = daemon
+            .exchange(&["--json", "tabs", "list"], request, response)
+            .await;
+        let tabs = parse_stdout_json(output);
+        assert_eq!(tabs[0].get("opener"), None, "{tabs}");
+        assert_eq!(tabs[1]["opener"], "9", "{tabs}");
+    }
+}
+
+#[tokio::test]
+async fn daemon_attribute_distinguishes_absent_from_empty_as_json() {
+    let request = json!({"tab": 9, "command": "attr", "argument": r##"["#a","href"]"##});
+    for (backend, socket_dir) in BACKENDS {
+        let daemon = FakeDaemon::bind(backend, socket_dir);
+        for (result, text, as_json) in [
+            (r#""/pop""#, "/pop\n", "\"/pop\"\n"),
+            (r#""""#, "\n", "\"\"\n"),
+            ("null", "\n", "null\n"),
+        ] {
+            let args = ["get", "attr", "#a", "href"];
+            assert_stdout(&daemon, &args, request.clone(), result, text).await;
+            let args = ["--json", "get", "attr", "#a", "href"];
+            assert_stdout(&daemon, &args, request.clone(), result, as_json).await;
+        }
+    }
+}
+
+fn download(state: &str, bytes: u64, error: Value) -> Value {
+    json!({"id": "d1", "url": "https://example.test/file.bin", "path": "/home/u/Downloads/file.bin",
+        "state": state, "bytes": bytes, "error": error})
+}
+
+fn downloads_exchange(rows: Value) -> (Value, Value) {
+    (
+        json!({"tab": 9, "command": "downloads", "argument": ""}),
+        json!({"ok": true, "result": rows.to_string()}),
+    )
+}
+
+#[tokio::test]
+async fn daemon_downloads_wait_polls_until_the_file_is_complete() {
+    let finished = json!([download("finished", 3, Value::Null)]);
+    let exchanges = [
+        downloads_exchange(json!([])),
+        downloads_exchange(json!([download("in_progress", 1, Value::Null)])),
+        downloads_exchange(finished.clone()),
+    ];
+    for (backend, socket_dir) in BACKENDS {
+        let daemon = FakeDaemon::bind(backend, socket_dir);
+        let output = daemon
+            .exchange_sequence(&["--json", "downloads", "--wait"], &exchanges)
+            .await;
+        assert_eq!(parse_stdout_json(output), finished, "{backend}");
+        let output = daemon
+            .exchange_sequence(&["downloads"], &exchanges[..1])
+            .await;
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "No downloads\n",
+            "{backend}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn daemon_downloads_wait_fails_for_a_failed_download() {
+    let exchanges = [downloads_exchange(json!([download(
+        "failed",
+        1,
+        json!("disk full")
+    )]))];
+    for (backend, socket_dir) in BACKENDS {
+        let daemon = FakeDaemon::bind(backend, socket_dir);
+        let output = daemon
+            .exchange_sequence(&["downloads", "--wait"], &exchanges)
+            .await;
+        assert_eq!(output.status.code(), Some(1), "{backend}: {output:?}");
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap(),
+            "Error: Download failed: disk full\n",
+            "{backend}"
+        );
     }
 }
