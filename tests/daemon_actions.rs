@@ -711,3 +711,40 @@ async fn save_secret_leaves_no_file_without_one_readable_value() {
         assert!(!file.exists());
     }
 }
+
+#[tokio::test]
+async fn wait_continues_while_a_navigation_replaces_the_document() {
+    for (backend, socket_dir) in BACKENDS {
+        let daemon = FakeDaemon::bind(backend, socket_dir);
+        let count = json!({"tab": 9, "command": "count", "argument": "#key"});
+        let changed = json!({"ok": false, "error": "document changed"});
+        let not_ready = json!({"ok": false, "error": "target document is not ready"});
+        let found = json!({"ok": true, "result": "1"});
+        let output = daemon
+            .exchange_sequence(
+                &["wait", "#key"],
+                &[
+                    (count.clone(), changed),
+                    (count.clone(), not_ready),
+                    (count, found),
+                ],
+            )
+            .await;
+        assert!(output.status.success(), "{output:?}");
+    }
+}
+
+#[tokio::test]
+async fn wait_stops_at_an_error_that_a_new_document_cannot_clear() {
+    let daemon = FakeDaemon::bind("agent", "browser-agent");
+    let output = daemon
+        .exchange(
+            &["wait", "#key"],
+            json!({"tab": 9, "command": "count", "argument": "#key"}),
+            json!({"ok": false, "error": "unknown tab"}),
+        )
+        .await;
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("Browser count: unknown tab"), "{stderr}");
+}

@@ -424,7 +424,10 @@ async fn wait_command(
     };
     condition
         .until(args.timeout_ms.unwrap_or(30_000), async || {
-            let result = send(backend, tab, command, &argument, instance.as_deref()).await?;
+            let result = match send(backend, tab, command, &argument, instance.as_deref()).await {
+                Err(error) if is_between_documents(&error) => return Ok(false),
+                result => result?,
+            };
             if command == "count" {
                 return Ok(parse_element_count(&result)? > 0);
             }
@@ -437,6 +440,14 @@ async fn wait_command(
         .await?;
     condition.report();
     Ok(())
+}
+
+/// The daemon refuses a page operation while a navigation replaces the document.
+fn is_between_documents(error: &anyhow::Error) -> bool {
+    let message = error.to_string();
+    ["document changed", "target document is not ready"]
+        .iter()
+        .any(|reason| message.ends_with(reason))
 }
 
 fn parse_element_count(result: &serde_json::Value) -> Result<u64> {
@@ -861,6 +872,10 @@ fn interaction_request(backend: SharedBackend, command: Command) -> Result<(&'st
             ("type", serde_json::json!([selector, text]).to_string())
         }
         Command::Press { key } => ("press", key),
+        Command::Snapshot(_) => bail!(
+            "--browser {} supports only snapshot --interactive --compact (-ic)",
+            backend.flag_name()
+        ),
         _ => bail!(
             "Command is not supported by --browser {}",
             backend.flag_name()

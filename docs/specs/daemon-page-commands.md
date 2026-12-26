@@ -47,6 +47,10 @@ VERIFIED on 2026-12-25 with installed CLI `bab0689`: the private-seat suite pass
 - [x] `downloads --wait` returns when the tab has at least one download and none is in progress. It fails if the newest one failed, or after `--timeout-ms` (default 30000).
 - [x] A slow server can start an attachment after the click reply. `--wait --after ID` ignores the download with that ID and older ones, so an earlier finished download does not end the wait. An unknown ID fails.
 
+### Waits
+
+- [x] `wait` directly after `open` continues while the navigation replaces the document (`document changed`, `target document is not ready`), until its own timeout. Other errors end it at once.
+
 ### Full-page screenshots
 
 - [x] `screenshot --full` captures the whole document without changing scroll position, viewport or DOM. A page above 64 million image pixels fails; the image is never cropped.
@@ -65,7 +69,7 @@ VERIFIED on 2026-12-25 with installed CLI `bab0689`: the private-seat suite pass
 
 ## Tests asserting this spec
 
-- `tests/daemon_actions.rs` — simulated daemon: exact requests, opened tabs, openers, absent attributes, saved secrets, download waiting and failure.
+- `tests/daemon_actions.rs` — simulated daemon: exact requests, opened tabs, openers, absent attributes, saved secrets, waits during a navigation, download waiting and failure.
 - `tests/save_secret.py` — saved secrets in private Chromium and, through `tests/daemon_results.py`, in a private daemon.
 - `tests/cli.rs` — Chromium and WPE rejection.
 
