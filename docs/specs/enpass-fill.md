@@ -1,6 +1,6 @@
 # Enpass login fill
 
-`enpass-fill` is an explicit account-specific request through the browser daemon, separate from Secrets Broker and page fill. The CLI sends account selection metadata only; the browser owns native approval, credential delivery, origin/document binding, and DOM fill confirmation.
+`enpass-fill` is an explicit account-specific request through the browser daemon, separate from Secrets Broker and page fill. The CLI sends account selection metadata only; Enpass approves the fill while its vault is unlocked; the browser owns credential delivery, origin/document binding, and DOM fill confirmation.
 
 ## What it must do
 
@@ -8,7 +8,7 @@
 - [x] Require an exact serialized HTTPS origin or HTTP origin with hostname `localhost`. Reject paths, trailing slashes, userinfo, queries, fragments, noncanonical origins, and empty usernames before connecting.
 - [x] Send `enpass_fill` with a JSON string containing exactly `origin` and `username` in `argument`, signed for the selected tab ID and a nonempty daemon instance. Use the stored instance for `--session`. For `--tab`, first send a signed `list` request and use the instance from the matching tab ID. If lookup fails or the instance is empty, do not request a fill.
 - [ ] Allow a 70-second socket deadline only for the interactive action; ordinary commands retain their five-second deadline. The fixture confirms that Enpass succeeds after six seconds, but does not wait out the full deadline.
-- [x] Print fixed success only for `{"ok":true,"result":"filled"}`; report `denied` and `unavailable` using fixed failure messages. Other replies fail without relaying daemon data or input values.
+- [x] Print fixed success only for `{"ok":true,"result":"filled"}`; report `denied` and `unavailable` using fixed failure messages. Add the reason to a denial only when it is `unverified_caller`, `request_spent`, `disconnected`, `locked`, `busy` or `cooldown`, for example `Enpass fill denied: locked`. A denial without a reason usually means that there is not exactly one matching login. Other replies fail without relaying daemon data or input values.
 - [ ] The browser confirms actual DOM fill before reporting `filled`; no password reaches the CLI and no form submission is requested.
 
 ## How it works
@@ -27,7 +27,7 @@
 
 ## Known gaps (current cycle)
 
-- [ ] Actual native Enpass approval and DOM fill are browser-side integration behavior; the CLI fixtures only simulate the daemon's confirmation.
+- [ ] The actual Enpass decision and DOM fill are browser-side integration behavior; the CLI fixtures only simulate the daemon's confirmation.
 
 ## Out of scope
 

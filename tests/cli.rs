@@ -853,6 +853,16 @@ fn enpass_fill_sends_exact_request_and_redacts_all_results() {
             "Error: Enpass fill denied",
         ),
         (
+            r#"{"ok":false,"error":"denied: locked"}"#,
+            false,
+            "Error: Enpass fill denied: locked",
+        ),
+        (
+            r#"{"ok":false,"error":"denied: do-not-print"}"#,
+            false,
+            "Error: Enpass fill denied",
+        ),
+        (
             r#"{"ok":false,"error":"unavailable","result":"do-not-print"}"#,
             false,
             "Error: Enpass fill unavailable",

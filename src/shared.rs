@@ -934,6 +934,19 @@ async fn write_request(stream: &mut UnixStream, request: &[u8]) -> Result<()> {
         .context("Failed to finish browser request")
 }
 
+/// Empty for a reason that the Enpass protocol does not define.
+fn known_denial_detail(reason: &str) -> &'static str {
+    match reason {
+        "unverified_caller" => ": unverified_caller",
+        "request_spent" => ": request_spent",
+        "disconnected" => ": disconnected",
+        "locked" => ": locked",
+        "busy" => ": busy",
+        "cooldown" => ": cooldown",
+        _ => "",
+    }
+}
+
 fn response_result(command: &str, response: Response) -> Result<serde_json::Value> {
     if response.ok {
         return response.result.context("Browser response has no result");
@@ -942,9 +955,14 @@ fn response_result(command: &str, response: Response) -> Result<serde_json::Valu
     // The Enpass spec allows only its fixed outcomes; other replies stay redacted.
     if command == "enpass_fill" {
         match reason {
-            Some("denied") => bail!("Enpass fill denied"),
             Some("unavailable") => bail!("Enpass fill unavailable"),
-            _ => (),
+            Some("denied") => bail!("Enpass fill denied"),
+            Some(reason) => {
+                if let Some(detail) = reason.strip_prefix("denied: ") {
+                    bail!("Enpass fill denied{}", known_denial_detail(detail));
+                }
+            }
+            None => (),
         }
     } else if let Some(reason) = reason {
         // Browser's daemon errors are fixed rule strings; relay them verbatim.
