@@ -34,6 +34,8 @@ User-requested on 2026-12-25: an agent must be able to save a new API key from a
 - [x] A missing, ambiguous or empty target fails and leaves no file. A password input fails with `denied`, as for `get value`; use the page's own control to reveal the key first.
 - [x] Available on `browser`, `agent` and Chromium. WPE rejects it.
 
+VERIFIED on 2026-12-25 with installed CLI `bab0689`: the private-seat suite passed 22/22 on aso (Browser `7a452be`) and on agent-server (Agent `ed4124c`), including `save-secret`.
+
 `snapshot -ic` omits field values and plain text, but shows the label of a button or link and the text of a table row or list item that contains a control. A Chromium snapshot without `-ic`, `get`, `eval` and a screenshot can show the key.
 
 ### Downloads
