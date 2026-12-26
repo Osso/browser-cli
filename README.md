@@ -155,6 +155,7 @@ browser-cli --tab 12 get title                             # act on the opened t
 browser-cli --session research get value '#country'
 browser-cli --session research --json get attr '#a' href   # null if absent
 browser-cli --session research get html '#summary'
+browser-cli --session research save-secret '#new-key' --output key.txt  # new mode-600 file; not printed
 browser-cli --session research fill '#volume' 8            # range slider
 browser-cli --session research downloads --wait            # then --wait --after ID for the next one
 browser-cli --session research screenshot --full --format png page.png
@@ -163,6 +164,7 @@ browser-cli --session research screenshot --full --format png page.png
 - `click` does not move the session to a tab that it opened. Close that tab with `--tab ID close`.
 - Clipboard keys such as `Control+v` fail with `unsupported key`, because all tabs share the engine clipboard.
 - `get value`, `get attr` and `get html` do not return passwords. This prevents accidental reads; `eval` can still read the page.
+- `save-secret` prints only the character count and the path. It needs one non-empty match, and refuses password inputs and existing files. The file is on the CLI's host.
 - Downloads go to the daemon user's XDG download directory, on the daemon's host. Existing files are never overwritten.
 
 ### Signed daemon operations
@@ -285,6 +287,7 @@ browser-cli --browser chromium get text [selector]        # Get element/page tex
 browser-cli --browser chromium get html <selector>        # Get innerHTML
 browser-cli --browser chromium get value <selector>       # Get input value
 browser-cli --browser chromium get attr <selector> <name> # Get attribute
+browser-cli --browser chromium save-secret <selector> --output <file> # Save value or text; do not print it
 browser-cli --browser chromium get count <selector>       # Count matching elements
 ```
 

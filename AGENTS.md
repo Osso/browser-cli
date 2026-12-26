@@ -16,6 +16,7 @@ src/
   snapshot.rs, controls.rs, find.rs - snapshots, control refs, semantic find
   wait.rs, runtime.rs, failures.rs, screenshot.rs - waits, console/exceptions, failed requests, screenshots
   tab_target.rs   - --tab/--session selection and session-to-tab store
+  secret_file.rs, secret_file.js - save-secret: private output file, Chromium read
   wpe.rs          - local W3C WebDriver transport and named WPE sessions
 ```
 

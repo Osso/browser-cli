@@ -168,6 +168,9 @@ pub async fn run(
         Command::Screenshot(args) => take_screenshot(backend, selection, args).await,
         Command::Wait(args) => wait_command(backend, selection, args).await,
         Command::Attach { selector, files } => attach(backend, selection, &selector, &files).await,
+        Command::SaveSecret { target, output } => {
+            save_secret(backend, selection, &target, &output).await
+        }
         Command::Find { query } => search(backend, selection, &query, json).await,
         Command::Runtime { action } => read_runtime(backend, selection, action, json).await,
         Command::Dialog { action } => dialog(backend, selection, action, json).await,
@@ -295,6 +298,25 @@ async fn attach(
     let noun = if count == 1 { "file" } else { "files" };
     println!("✓ Attached {count} {noun}");
     Ok(())
+}
+
+async fn save_secret(
+    backend: SharedBackend,
+    selection: TargetSelection,
+    target: &str,
+    output: &Path,
+) -> Result<()> {
+    let (tab, instance) = resolve_tab(backend, selection).await?;
+    let instance = instance.as_deref();
+    let secret = match send(backend, tab, "value", target, instance).await {
+        // `value` has found exactly one element, but it is not a form field.
+        Err(error) if error.to_string() == "Browser value: invalid argument" => {
+            send(backend, tab, "text", target, instance).await?
+        }
+        result => result?,
+    };
+    let secret = secret.as_str().context("Browser response is not text")?;
+    crate::secret_file::save(secret, output)
 }
 
 fn absolute_path(file: &str) -> Result<String> {

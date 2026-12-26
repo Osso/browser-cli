@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import save_secret
+
 PASSWORD = "synthetic-secret"
 REPORT = b"synthetic report\n" * 4096
 # All tabs share the engine clipboard, so these could expose text copied in another tab.
@@ -61,6 +63,7 @@ for (const type of ['input', 'change'])
         document.querySelector('#events').textContent = events.join(' ');
     }});
 </script>""",
+    "new-key.html": save_secret.PAGE,
     "downloads.html": """<!doctype html><title>Downloads</title><p>Downloads</p>
 <a id="report" href="report.bin?private-query" download>Report</a>
 <a id="late" href="late.bin">Late</a>
@@ -197,6 +200,12 @@ def check_fields(page):
     page.text("#events", "input:8 change:8")
 
 
+def check_save_secret(page):
+    page.open("new-key.html")
+    with TemporaryDirectory() as directory:
+        save_secret.check(page, Path(directory))
+
+
 def check_downloads(page):
     # The seat's own user-dirs.dirs selects this directory; see private_seat.launch.
     directory = Path(os.environ["XDG_CONFIG_HOME"]).parent / "downloads"
@@ -257,6 +266,7 @@ CASES = (
     ("key combinations", check_keys),
     ("opened tabs", check_opened),
     ("field reads and range", check_fields),
+    ("save-secret", check_save_secret),
     ("downloads", check_downloads),
     ("full-page screenshot", check_full),
 )

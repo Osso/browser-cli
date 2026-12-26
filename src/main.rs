@@ -9,6 +9,7 @@ mod fake_cdp;
 mod find;
 mod runtime;
 mod screenshot;
+mod secret_file;
 mod shared;
 mod snapshot;
 #[cfg(test)]
@@ -176,6 +177,14 @@ enum Command {
     Get {
         #[command(subcommand)]
         what: GetCommand,
+    },
+    /// Save the value or text of one element to a new private file, without printing it
+    SaveSecret {
+        /// Unique CSS, role/name or reference target; password inputs are refused
+        target: String,
+        /// New file, created with mode 600; an existing path is refused
+        #[arg(long)]
+        output: PathBuf,
     },
     /// Manage tabs
     Tabs {
@@ -563,6 +572,9 @@ async fn run_basic_page_command(
         Command::Screenshot(args) => screenshot::capture_chromium(browser, args).await,
         Command::Eval { script } => commands::cmd_eval(browser, &script, json).await,
         Command::Get { what } => commands::cmd_get(browser, &what, json).await,
+        Command::SaveSecret { target, output } => {
+            secret_file::save_from_chromium(browser, &target, &output).await
+        }
         Command::Wait(args) => commands::cmd_wait(browser, args).await,
         Command::EnpassFill { .. } => bail!("enpass-fill requires --browser browser"),
         Command::BrokerUnlock { .. } | Command::BrokerFill { .. } => {

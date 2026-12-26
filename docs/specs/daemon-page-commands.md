@@ -25,6 +25,17 @@ Not tested: every key and modifier pair, compressed or chunked downloads that en
 - [x] Field reads do not return passwords: `get value`, and `get attr` for `value`, fail with `denied` on a password input, and `get html` omits its value attribute. This prevents accidental reads; it is not a security boundary. `eval` can read a password field: the CLI offers it on `--browser browser`, and both daemons accept it when signed.
 - [x] `fill` sets a range slider and fires input and change events. If the slider cannot hold exactly that value, it fails and changes nothing.
 
+### Saving a secret
+
+User-requested on 2026-12-25: an agent must be able to save a new API key from a provider page without the key in its output.
+
+- [x] `save-secret TARGET --output FILE` writes the value of an input, textarea or select, or the text of another element, to FILE without the white space around it. It prints only the character count and the path. The value is never in stdout or stderr, also not when the command fails.
+- [x] FILE is new, has mode 600 and is on the CLI's host. An existing path is refused and stays unchanged.
+- [x] A missing, ambiguous or empty target fails and leaves no file. A password input fails with `denied`, as for `get value`; use the page's own control to reveal the key first.
+- [x] Available on `browser`, `agent` and Chromium. WPE rejects it.
+
+`snapshot -ic` omits field values and plain text, but shows the label of a button or link and the text of a table row or list item that contains a control. A Chromium snapshot without `-ic`, `get`, `eval` and a screenshot can show the key.
+
 ### Downloads
 
 - [x] Browser saves a download from an Agent tab to its user's XDG download directory under a free name. It never overwrites or opens a file. The path is on the daemon's host; on agent-server, managed projects run as other users and cannot read it. A link to a type that WebKit cannot display also downloads.
@@ -46,12 +57,14 @@ Not tested: every key and modifier pair, compressed or chunked downloads that en
 
 - `src/shared.rs` — requests, click and attribute output, tab openers.
 - `src/shared/downloads.rs` — `downloads` output and waiting.
-- `src/capabilities.rs` — `press_modifiers`, `value`, `attr`, `html`, `downloads`, `screenshot_full`.
+- `src/secret_file.rs`, `src/secret_file.js` — `save-secret` file and Chromium read.
+- `src/capabilities.rs` — `press_modifiers`, `value` (also `save-secret`), `attr`, `html`, `downloads`, `screenshot_full`.
 - Browser `src/shared_tab.rs`, `src/engine/shared_view.rs`, `assets/shared_page.js` — operations.
 
 ## Tests asserting this spec
 
-- `tests/daemon_actions.rs` — simulated daemon: exact requests, opened tabs, openers, absent attributes, download waiting and failure.
+- `tests/daemon_actions.rs` — simulated daemon: exact requests, opened tabs, openers, absent attributes, saved secrets, download waiting and failure.
+- `tests/save_secret.py` — saved secrets in private Chromium and, through `tests/daemon_results.py`, in a private daemon.
 - `tests/cli.rs` — Chromium and WPE rejection.
 
 ## Out of scope

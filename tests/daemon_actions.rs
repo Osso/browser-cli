@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 use std::fs::{self, DirBuilder};
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::PathBuf;
 use std::process::{Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -638,5 +638,76 @@ async fn daemon_text_values_can_start_with_a_hyphen() {
             let args = [command, "#a", "-2"];
             assert_stdout(&daemon, &args, request, "✓ Selected", stdout).await;
         }
+    }
+}
+
+fn field_request(command: &str) -> Value {
+    json!({"tab": 9, "command": command, "argument": "#key"})
+}
+
+#[tokio::test]
+async fn save_secret_writes_a_private_file_and_never_prints_the_value() {
+    const SECRET: &str = "synthetic-s\u{e9}cret-1";
+    let not_a_field = json!({"ok": false, "error": "invalid argument"});
+    let value = json!({"ok": true, "result": SECRET});
+    let text = json!({"ok": true, "result": format!("  {SECRET}\n")});
+    let reads = [
+        vec![(field_request("value"), value)],
+        vec![
+            (field_request("value"), not_a_field),
+            (field_request("text"), text),
+        ],
+    ];
+    for (backend, socket_dir) in BACKENDS {
+        for exchanges in &reads {
+            let daemon = FakeDaemon::bind(backend, socket_dir);
+            let file = daemon.runtime.join("key");
+            let path = file.to_str().unwrap();
+            let args = ["save-secret", "#key", "--output", path];
+
+            let output = daemon.exchange_sequence(&args, exchanges).await;
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap(),
+                format!("✓ Saved 18 characters to {path}\n")
+            );
+            assert!(output.stderr.is_empty());
+            assert_eq!(fs::read_to_string(&file).unwrap(), SECRET);
+            let mode = fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+
+            fs::write(&file, "earlier").unwrap();
+            let refused = daemon.exchange_sequence(&args, exchanges).await;
+            assert!(!refused.status.success());
+            assert!(!format!("{refused:?}").contains("cret-1"), "value printed");
+            assert_eq!(fs::read_to_string(&file).unwrap(), "earlier");
+        }
+    }
+}
+
+#[tokio::test]
+async fn save_secret_leaves_no_file_without_one_readable_value() {
+    let daemon = FakeDaemon::bind("agent", "browser-agent");
+    let file = daemon.runtime.join("key");
+    let args = ["save-secret", "#key", "--output", file.to_str().unwrap()];
+    for (response, message) in [
+        (
+            json!({"ok": false, "error": "target not found"}),
+            "Browser value: target not found",
+        ),
+        (
+            json!({"ok": false, "error": "denied"}),
+            "Browser value: denied",
+        ),
+        (json!({"ok": true, "result": " \n"}), "Target is empty"),
+    ] {
+        let output = daemon
+            .exchange(&args, field_request("value"), response)
+            .await;
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains(message), "{stderr}");
+        assert!(!file.exists());
     }
 }
