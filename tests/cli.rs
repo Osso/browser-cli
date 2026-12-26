@@ -848,24 +848,29 @@ fn enpass_fill_sends_exact_request_and_redacts_all_results() {
             "✓ Enpass fill completed",
         ),
         (
+            r#"{"ok":true,"result":"username filled"}"#,
+            true,
+            "✓ Username filled. The page shows no password field: continue the form, then run enpass-fill again",
+        ),
+        (
             r#"{"ok":false,"error":"denied","result":"do-not-print"}"#,
             false,
-            "Error: Enpass fill denied",
+            "Error: Enpass fill denied: Enpass did not find exactly one login for this site and username. The item needs a website field with this site or its parent domain, and exactly this username. Enpass does not tell which part is missing. Ask the user to check the item",
         ),
         (
             r#"{"ok":false,"error":"denied: locked"}"#,
             false,
-            "Error: Enpass fill denied: locked",
+            "Error: Enpass fill denied: Enpass is locked. Ask the user to unlock it, then try again",
         ),
         (
             r#"{"ok":false,"error":"denied: do-not-print"}"#,
             false,
-            "Error: Enpass fill denied",
+            "Error: Browser command failed",
         ),
         (
-            r#"{"ok":false,"error":"unavailable","result":"do-not-print"}"#,
+            r#"{"ok":false,"error":"unavailable: no_login_field","result":"do-not-print"}"#,
             false,
-            "Error: Enpass fill unavailable",
+            "Error: Enpass fill unavailable: the page shows no username or password field that can be filled. Open the login form first",
         ),
         (
             r#"{"ok":false,"error":"do-not-print"}"#,

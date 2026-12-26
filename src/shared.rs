@@ -605,10 +605,14 @@ async fn fetch_tab_instance(
 fn print_page_result(name: &str, result: &serde_json::Value, json: bool) -> Result<()> {
     match name {
         "enpass_fill" => {
-            if result.as_str() != Some("filled") {
-                bail!("Enpass fill was not confirmed");
-            }
-            println!("✓ Enpass fill completed");
+            let message = match result.as_str() {
+                Some("filled") => "✓ Enpass fill completed",
+                Some("username filled") => {
+                    "✓ Username filled. The page shows no password field: continue the form, then run enpass-fill again"
+                }
+                _ => bail!("Enpass fill was not confirmed"),
+            };
+            println!("{message}");
         }
         "fill" | "type" => println!("✓ {name}"),
         "back" | "forward" | "reload" => {
@@ -971,17 +975,48 @@ async fn write_request(stream: &mut UnixStream, request: &[u8]) -> Result<()> {
         .context("Failed to finish browser request")
 }
 
-/// Empty for a reason that the Enpass protocol does not define.
-fn known_denial_detail(reason: &str) -> &'static str {
-    match reason {
-        "unverified_caller" => ": unverified_caller",
-        "request_spent" => ": request_spent",
-        "disconnected" => ": disconnected",
-        "locked" => ": locked",
-        "busy" => ": busy",
-        "cooldown" => ": cooldown",
-        _ => "",
-    }
+/// Explains a failed `enpass-fill` and names the next step. The daemon's own text is never shown.
+fn enpass_failure(reason: &str) -> Option<&'static str> {
+    Some(match reason {
+        "denied" => {
+            "denied: Enpass did not find exactly one login for this site and username. The item needs a website field with this site or its parent domain, and exactly this username. Enpass does not tell which part is missing. Ask the user to check the item"
+        }
+        "denied: locked" => "denied: Enpass is locked. Ask the user to unlock it, then try again",
+        "denied: cooldown" => {
+            "denied: Enpass refuses requests for a short time. Wait one minute, then try again"
+        }
+        "denied: busy" => "denied: Enpass waits for another approval. Try again after it",
+        "denied: unverified_caller" => {
+            "denied: Enpass accepts only the browser-cli that is installed in ~/.cargo/bin"
+        }
+        "denied: request_spent" => "denied: Enpass already used this request. Try again",
+        "denied: disconnected" => "denied: the connection to Enpass closed. Try again",
+        "unavailable" => "unavailable: this tab cannot use Enpass",
+        "unavailable: other_origin" => {
+            "unavailable: the tab shows another origin. Check it with `get url`"
+        }
+        "unavailable: loading" => "unavailable: the page is still loading. Wait, then try again",
+        "unavailable: no_login_field" => {
+            "unavailable: the page shows no username or password field that can be filled. Open the login form first"
+        }
+        "unavailable: several_login_fields" => {
+            "unavailable: the page shows more than one possible login field. Close the other forms first"
+        }
+        "unavailable: busy" => {
+            "unavailable: another login request is open in this tab. Close it, then try again"
+        }
+        "unavailable: page_changed" => {
+            "unavailable: the page or its fields changed during the fill. Check the page, then try again"
+        }
+        "unavailable: no_connection" => {
+            "unavailable: Enpass does not run. Ask the user to start it"
+        }
+        "unavailable: enpass_error" => {
+            "unavailable: Enpass could not give the password. The item can be without a password"
+        }
+        "unavailable: timeout" => "unavailable: Enpass did not answer in time",
+        _ => return None,
+    })
 }
 
 fn response_result(command: &str, response: Response) -> Result<serde_json::Value> {
@@ -991,15 +1026,8 @@ fn response_result(command: &str, response: Response) -> Result<serde_json::Valu
     let reason = response.error.as_ref().and_then(serde_json::Value::as_str);
     // The Enpass spec allows only its fixed outcomes; other replies stay redacted.
     if command == "enpass_fill" {
-        match reason {
-            Some("unavailable") => bail!("Enpass fill unavailable"),
-            Some("denied") => bail!("Enpass fill denied"),
-            Some(reason) => {
-                if let Some(detail) = reason.strip_prefix("denied: ") {
-                    bail!("Enpass fill denied{}", known_denial_detail(detail));
-                }
-            }
-            None => (),
+        if let Some(failure) = reason.and_then(enpass_failure) {
+            bail!("Enpass fill {failure}");
         }
     } else if let Some(reason) = reason {
         // Browser's daemon errors are fixed rule strings; relay them verbatim.
