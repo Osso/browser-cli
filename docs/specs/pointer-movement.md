@@ -8,7 +8,8 @@ The pointer exists only in the page. The desktop cursor does not move.
 - [x] A fast curved stroke stops near the target. A smaller, slower correction starts before it ends and finishes the movement. Below 60 px there is no correction.
 - [x] Speed is low at the start, high in the middle and low at the end. Distance and target size set the duration. There is one move about every 8 to 14 ms; a slow page gets fewer moves, not a longer movement.
 - [x] Each movement is different. The press point is near the center, not exactly on it.
-- [x] All points stay in the viewport. A movement takes at most 1.2 s and 151 moves.
+- [x] All points stay in the viewport. A movement has at most 189 moves.
+- [x] A movement takes at least 1 s (user decision, 2026-12-27) and at most 1.5 s. Only the extra moves to a target that moved are shorter.
 
 ## Click and hover
 - [x] Chromium: a movement starts where the last command in this document left the pointer. In a new document it starts at a random point.
@@ -24,7 +25,7 @@ The pointer exists only in the page. The desktop cursor does not move.
 - [ ] Daemons: `click_direct` and `hover_direct` send one move to the exact center; `click_direct` then presses and releases without pauses. They have the permission and signing rules of `click` and `hover`.
 
 ## Limits
-- A click takes longer, mostly by the time of the movement. Use `--direct` for long series of clicks.
+- A click takes 1 to 1.5 s longer. Use `--direct` for long series of clicks.
 - The path crosses other elements, so their hover effects can show. If one of them, such as a menu, stays open over the target, the command fails as covered; use `--direct`.
 - If the user moves the mouse over the same tab during the movement, the page gets both pointers.
 - This gives pages realistic pointer input. It is not a means to hide automation.

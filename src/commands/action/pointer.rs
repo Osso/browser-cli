@@ -2,13 +2,13 @@
 
 use super::{CdpConnection, perform};
 use anyhow::{Context, Result, bail};
-use pointer_path::{Point, Rect, Step, movement, press_duration, start_point};
+use pointer_path::{Point, Rect, Step, correction, movement, press_duration, start_point};
 use serde_json::{Value, json};
 use std::hash::{BuildHasher, RandomState};
 use tokio::time::{Duration, Instant, sleep, sleep_until};
 
-/// Moves to one target, including the first. A target that moves on every time is an error.
-const MAX_MOVEMENTS: usize = 4;
+/// Paths to one target, including the first. A target that moves on every time is an error.
+const MAX_PATHS: usize = 4;
 
 /// Moves the pointer to the target like a hand does, then clicks unless `action` is `hover`.
 pub(super) async fn act(
@@ -21,9 +21,8 @@ pub(super) async fn act(
     let mut from = point(&target["from"])
         .filter(|from| contains(view, *from))
         .unwrap_or_else(|| start_point(view, seed()));
-    let mut goal = rect(&target)?;
-    for _ in 0..MAX_MOVEMENTS {
-        let steps = movement(from, goal, view, seed());
+    let mut steps = movement(from, rect(&target)?, view, seed());
+    for _ in 0..MAX_PATHS {
         from = steps.last().context("Empty pointer movement")?.point;
         play(cdp, &steps).await?;
         // The check needs two equal samples, which is also the pause before the press.
@@ -38,7 +37,7 @@ pub(super) async fn act(
                 _ => press(cdp, action, &target["ref"], from, press_duration(seed())).await,
             };
         }
-        goal = center(rect(&target)?);
+        steps = correction(from, center(rect(&target)?), view, seed());
     }
     bail!("{action} failed: the target moved away from the pointer")
 }

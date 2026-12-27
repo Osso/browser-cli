@@ -11,11 +11,14 @@ const CORRECTION_DISTANCE: f64 = 60.0;
 /// Points stay this far inside the right and bottom edge of the view.
 const EDGE: f64 = 0.01;
 
-/// No movement takes longer.
-pub const MAX_DURATION: Duration = Duration::from_millis(1200);
+/// A `movement` never takes less time.
+pub const MIN_DURATION: Duration = Duration::from_millis(1000);
 
-/// No movement has more steps.
-pub const MAX_STEPS: usize = 151;
+/// No path takes longer.
+pub const MAX_DURATION: Duration = Duration::from_millis(1500);
+
+/// No path has more steps.
+pub const MAX_STEPS: usize = 189;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
@@ -52,32 +55,50 @@ pub fn press_duration(seed: u64) -> Duration {
     milliseconds(Random(seed).between(50.0, 110.0))
 }
 
-/// The moves from `from` to a point near the center of `target`. All points are in `view`.
+/// The moves from `from` to a point near the center of `target`, in `MIN_DURATION` to
+/// `MAX_DURATION`. All points are in `view`.
 /// The last step is the point to press. It is inside `target` if the center of `target` is in `view`.
 /// A `target` without size gives its exact position.
 pub fn movement(from: Point, target: Rect, view: Rect, seed: u64) -> Vec<Step> {
+    let unhurried = |hand_time: f64| MIN_DURATION.as_millis() as f64 + 0.4 * hand_time;
+    path(from, target, view, seed, unhurried)
+}
+
+/// Like `movement`, but as short as a hand needs. For a target that moved during a `movement`.
+pub fn correction(from: Point, target: Rect, view: Rect, seed: u64) -> Vec<Step> {
+    path(from, target, view, seed, |hand_time| hand_time)
+}
+
+/// `total_time` gives the time of the path from the time that a hand needs, in milliseconds.
+fn path(
+    from: Point,
+    target: Rect,
+    view: Rect,
+    seed: u64,
+    total_time: impl Fn(f64) -> f64,
+) -> Vec<Step> {
     let mut random = Random(seed);
     let end = clamp(point_near_center(target, &mut random), view);
     let distance = length(end.x - from.x, end.y - from.y);
     let stroke = Stroke::new(from, end, distance, &mut random);
     let main_time = main_duration(distance, target) * random.between(0.85, 1.15);
     let correction = Correction::new(main_time, distance, &mut random);
-    let total = correction.end().max(main_time);
+    let hand_time = correction.end().max(main_time);
+    let total = total_time(hand_time);
 
     let mut steps = Vec::new();
     let mut at = random.between(8.0, 14.0);
     while at < total {
-        let main = stroke.at(eased(at / main_time));
-        let corrected = eased((at - correction.start) / correction.time);
+        let hand_at = at * hand_time / total;
+        let main = stroke.at(eased(hand_at / main_time));
+        let corrected = eased((hand_at - correction.start) / correction.time);
+        let point = Point {
+            x: main.x + (end.x - stroke.aim.x) * corrected,
+            y: main.y + (end.y - stroke.aim.y) * corrected,
+        };
         steps.push(Step {
             at: milliseconds(at),
-            point: clamp(
-                Point {
-                    x: main.x + (end.x - stroke.aim.x) * corrected,
-                    y: main.y + (end.y - stroke.aim.y) * corrected,
-                },
-                view,
-            ),
+            point: clamp(point, view),
         });
         at += random.between(8.0, 14.0);
     }
@@ -279,7 +300,7 @@ mod tests {
             assert!(steps.windows(2).all(|pair| pair[0].at <= pair[1].at));
             let total = steps.last().unwrap().at;
             assert!(
-                total <= MAX_DURATION && steps.len() <= MAX_STEPS,
+                (MIN_DURATION..=MAX_DURATION).contains(&total) && steps.len() <= MAX_STEPS,
                 "seed {seed}: {total:?}"
             );
 
@@ -380,12 +401,14 @@ mod tests {
     }
 
     #[test]
-    fn pointer_on_the_target_moves_only_a_little() {
+    fn pointer_on_the_target_moves_only_a_little_and_a_correction_is_short() {
         let center = Point { x: 950.0, y: 215.0 };
         for seed in 0..500 {
-            let steps = movement(center, BUTTON, VIEW, seed);
-            assert!(steps.last().unwrap().at < Duration::from_millis(200));
-            for Step { point, .. } in steps {
+            let slow = movement(center, BUTTON, VIEW, seed);
+            assert!(slow.last().unwrap().at >= MIN_DURATION);
+            let short = correction(center, BUTTON, VIEW, seed);
+            assert!(short.last().unwrap().at < Duration::from_millis(200));
+            for Step { point, .. } in slow.into_iter().chain(short) {
                 assert!(length(point.x - center.x, point.y - center.y) < 12.0);
             }
         }

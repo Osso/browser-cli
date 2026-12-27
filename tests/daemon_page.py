@@ -28,6 +28,7 @@ from uuid import uuid4
 
 import daemon_controls
 import daemon_results
+import pointer_cases
 from tls_fixture import untrusted_origin
 
 SOCKETS = {
@@ -276,6 +277,7 @@ def serve_pages(tls):
         **daemon_controls.PAGES,
         **daemon_results.PAGES,
         "native.html": NATIVE_PAGE,
+        "pointer.html": pointer_cases.PAGE,
         "captures.html": NATIVE_PAGE,
         "viewport.html": NATIVE_PAGE,
         "network-clean.html": '<!doctype html><title>Clean</title><p id="network-clean">Clean</p>',
@@ -386,7 +388,7 @@ class Page:
             env=env,
             capture_output=True,
             encoding="utf-8",
-            timeout=20 if config_home else 8,
+            timeout=20 if config_home else 15,
         )
 
     def call(self, *args):
@@ -435,6 +437,17 @@ class Page:
         self.wait(f"#arrived-{Path(name).stem}", timeout_ms=8000)
         require(self.call("get", "url") == url, f"Wrong document: expected {url}")
         return url
+
+    def open_pointer(self):
+        self.open("pointer.html")
+
+    def eval(self, expression):
+        return json.loads(
+            self.call("eval", f"JSON.stringify({{ value: ({expression}) }})")
+        )["value"]
+
+    def frame_button(self):
+        return control(self.snapshot(), "Inner", "button")["ref"]
 
     def array(self, *args):
         return decode_array(self.call("--json", *args))
@@ -824,7 +837,7 @@ def exercise(binary, backend, env, socket, failures, args, sessions):
                 )
             record_case(failures, "native actions", check_native, primary)
             record_case(failures, "screenshots", check_screenshots, primary)
-            for name, check in daemon_results.CASES:
+            for name, check in (*daemon_results.CASES, *pointer_cases.CASES):
                 record_case(failures, name, check, primary)
         finally:
             for name, page in (("primary", primary), ("second", second)):

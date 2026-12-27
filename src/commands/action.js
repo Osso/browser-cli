@@ -3,6 +3,10 @@
   const checkbox = action === "check" || action === "uncheck";
   const pointer = action === "click" || action === "hover" || checkbox;
   const point = pointer && text ? JSON.parse(text) : undefined;
+  if (point && !globalThis.pointerStarted) {
+    throw new Error("The page navigated during the pointer movement");
+  }
+  if (pointer) globalThis.pointerStarted = true;
   if (point) globalThis.pointerPosition = point;
   const textTypes = [
     "text",
