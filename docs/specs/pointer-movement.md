@@ -13,16 +13,16 @@ The pointer exists only in the page. The desktop cursor does not move.
 
 ## Click and hover
 - [x] Chromium: a movement starts where the last command in this document left the pointer. In a new document it starts at a random point.
-- [ ] Daemons: a movement starts at the last CLI pointer position in the tab, or at a random point if there is none in the view.
+- [x] Daemons: a movement starts at the last CLI pointer position in the tab, or at a random point if there is none in the view.
 - [x] Chromium: after the movement the target is checked again. If the pointer does not hit it, the pointer moves again, now to the exact center. After four movements without a hit the command fails and does not press.
-- [ ] Daemons: the same check before the press, with at most three movements. Open fault: on a target that always moves, the press can land beside it (Browser `eb16299c`).
+- [x] Daemons: the same check before the press, with at most three movements. The page handles the last move before the check.
 - [x] Chromium: the button stays down for 50 to 110 ms.
-- [ ] Daemons: the same press duration. A tab that closes, navigates or shows a dialog during the movement ends the command without a press.
+- [x] Daemons: the same press duration. A tab that closes, navigates or shows a dialog during the movement ends the command without a press.
 - [x] Chromium: `check` and `uncheck` use the same input as `click`. The daemons set a checkbox without pointer input.
 
 ## `--direct`
 - [x] Chromium `click`, `check`, `uncheck`: press and release at the exact center, without a move. `hover`: one move to the center.
-- [ ] Daemons: `click_direct` and `hover_direct` send one move to the exact center; `click_direct` then presses and releases without pauses. They have the permission and signing rules of `click` and `hover`.
+- [x] Daemons: `click_direct` and `hover_direct` send one move to the exact center; `click_direct` then presses and releases without pauses. They have the permission and signing rules of `click` and `hover`.
 
 ## Limits
 - A click takes 1 to 1.5 s longer. Use `--direct` for long series of clicks.
