@@ -1,9 +1,10 @@
 """Pointer cases for every backend that moves the pointer like a hand.
 
-`page` has open_pointer(), call(*args), run(*args), eval(expression) and frame_button(),
-which returns a reference to the button in the frame.
+`page` has open_pointer(), call(*args), run(*args) and frame_button(), which returns a
+reference to the button in the frame. The cases do not use eval: the Agent does not have it.
 """
 
+import json
 import math
 import statistics
 import time
@@ -14,28 +15,33 @@ body { margin: 0; }
 button, iframe { position: absolute; border: 0; }
 #near { left: 20px; top: 20px; width: 80px; height: 30px; }
 #far { left: 640px; top: 400px; width: 90px; height: 30px; }
+#reaction { position: absolute; left: 20px; top: 340px; }
+#log { position: absolute; left: 0; top: 0; width: 100px; height: 10px; margin: 0;
+  overflow: hidden; font-size: 8px; pointer-events: none; }
 iframe { left: 300px; top: 200px; width: 200px; height: 100px; }
 </style>
 <button id="near">Near</button><button id="far">Far</button>
+<input id="reaction" aria-label="Reaction"><pre id="log">[]</pre>
 <iframe srcdoc="<style>body{margin:0}</style><button id=inner onclick='parent.record([`inner`])'>Inner</button>"></iframe>
 <script>
-// The log and the reaction are DOM attributes: daemon eval does not share the page's variables.
-const state = document.documentElement.dataset;
-state.log = '[]';
 const far = document.getElementById('far');
+const reaction = document.getElementById('reaction');
+const output = document.getElementById('log');
+let log = [];
+// The test fills this field to empty the log and to select what the page does next.
+reaction.addEventListener('input', () => { log = []; output.textContent = '[]'; });
 const reactions = {
-  move: log => { if (log.length === 12) { far.style.left = '200px'; far.style.top = '300px'; } },
-  flee: log => {
+  move: () => { if (log.length === 12) { far.style.left = '200px'; far.style.top = '300px'; } },
+  flee: () => {
     const [, x, , , id] = log.at(-1);
     if (id === 'far') far.style.left = (x > 400 ? 20 : 640) + 'px';
   },
-  navigate: log => { if (log.length === 5) location.search = '?next'; },
+  navigate: () => { if (log.length === 5) location.search = '?next'; },
 };
 function record(entry) {
-  const log = JSON.parse(state.log);
   log.push(entry);
-  state.log = JSON.stringify(log);
-  reactions[state.reaction]?.(log);
+  output.textContent = JSON.stringify(log);
+  reactions[reaction.value]?.();
 }
 for (const type of ['mousemove', 'mousedown', 'mouseup', 'click']) {
   document.addEventListener(type, e =>
@@ -78,15 +84,12 @@ def check_human_path(log, box):
 
 
 def read_log(page):
-    return page.eval("JSON.parse(document.documentElement.dataset.log)")
+    return json.loads(page.call("get", "text", "#log"))
 
 
-def start_log(page, reaction=""):
+def start_log(page, reaction="none"):
     """Empty the log and select what the page does during the next movement."""
-    page.eval(
-        "Object.assign(document.documentElement.dataset,"
-        f" {{log: '[]', reaction: '{reaction}'}}).log"
-    )
+    page.call("fill", "#reaction", reaction)
 
 
 def timed(page, *args):
@@ -131,12 +134,14 @@ def check_moved_target(page):
 
 
 def check_fleeing_target(page):
-    page.open_pointer()
-    start_log(page, "flee")
-    result = page.run("click", "#far")
-    assert result.returncode != 0, result
-    kinds = {entry[0] for entry in read_log(page)}
-    assert kinds == {"mousemove"}, kinds
+    # Repeated, because a press beside the target depends on when the page handles the last move.
+    for _ in range(10):
+        page.open_pointer()
+        start_log(page, "flee")
+        result = page.run("click", "#far")
+        log = read_log(page)
+        assert result.returncode != 0, (result, log[-4:])
+        assert {entry[0] for entry in log} == {"mousemove"}, log[-4:]
 
 
 def check_navigation(page):
@@ -145,7 +150,7 @@ def check_navigation(page):
     start_log(page, "navigate")
     result = page.run("click", "#far")
     page.call("wait", "--load", "complete")
-    assert page.eval("location.search") == "?next"
+    assert page.call("get", "url").strip().endswith("?next")
     assert result.returncode != 0, result
     kinds = {entry[0] for entry in read_log(page)}
     assert kinds <= {"mousemove"}, kinds

@@ -441,9 +441,6 @@ class Page:
     def open_pointer(self):
         self.open("pointer.html")
 
-    def eval(self, expression):
-        return json.loads(self.call("eval", expression))
-
     def frame_button(self):
         return control(self.snapshot(), "Inner", "button")["ref"]
 
