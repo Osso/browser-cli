@@ -17,14 +17,29 @@ button, iframe { position: absolute; border: 0; }
 iframe { left: 300px; top: 200px; width: 200px; height: 100px; }
 </style>
 <button id="near">Near</button><button id="far">Far</button>
-<iframe srcdoc="<style>body{margin:0}</style><button id=inner onclick='parent.log.push([`inner`])'>Inner</button>"></iframe>
+<iframe srcdoc="<style>body{margin:0}</style><button id=inner onclick='parent.record([`inner`])'>Inner</button>"></iframe>
 <script>
-window.log = [];
+// The log and the reaction are DOM attributes: daemon eval does not share the page's variables.
+const state = document.documentElement.dataset;
+state.log = '[]';
+const far = document.getElementById('far');
+const reactions = {
+  move: log => { if (log.length === 12) { far.style.left = '200px'; far.style.top = '300px'; } },
+  flee: log => {
+    const [, x, , , id] = log.at(-1);
+    if (id === 'far') far.style.left = (x > 400 ? 20 : 640) + 'px';
+  },
+  navigate: log => { if (log.length === 5) location.search = '?next'; },
+};
+function record(entry) {
+  const log = JSON.parse(state.log);
+  log.push(entry);
+  state.log = JSON.stringify(log);
+  reactions[state.reaction]?.(log);
+}
 for (const type of ['mousemove', 'mousedown', 'mouseup', 'click']) {
-  document.addEventListener(type, e => {
-    log.push([type, e.clientX, e.clientY, e.timeStamp, e.target.id, e.isTrusted]);
-    window.onlog?.();
-  });
+  document.addEventListener(type, e =>
+    record([type, e.clientX, e.clientY, e.timeStamp, e.target.id, e.isTrusted]));
 }
 </script>"""
 
@@ -62,6 +77,18 @@ def check_human_path(log, box):
     return points
 
 
+def read_log(page):
+    return page.eval("JSON.parse(document.documentElement.dataset.log)")
+
+
+def start_log(page, reaction=""):
+    """Empty the log and select what the page does during the next movement."""
+    page.eval(
+        "Object.assign(document.documentElement.dataset,"
+        f" {{log: '[]', reaction: '{reaction}'}}).log"
+    )
+
+
 def timed(page, *args):
     started = time.monotonic()
     page.call(*args)
@@ -74,9 +101,9 @@ def check_path(page):
         page.open_pointer()
         page.call("click", "--direct", "#near")
         page.call("hover", "#near")
-        page.eval("log.splice(0).length")
+        start_log(page)
         page.call("click", "#far")
-        paths.append(check_human_path(page.eval("log.splice(0)"), FAR))
+        paths.append(check_human_path(read_log(page), FAR))
         # The hover left the pointer on #near, so the movement starts there.
         assert math.dist(paths[-1][0][:2], (60, 35)) < 40, paths[-1][0]
     assert len({tuple(tuple(point[:2]) for point in path) for path in paths}) == 3
@@ -86,7 +113,7 @@ def check_path(page):
 def check_hover(page):
     page.open_pointer()
     page.call("hover", "#far")
-    log = page.eval("log")
+    log = read_log(page)
     assert {entry[0] for entry in log} == {"mousemove"} and log[-1][4] == "far", log[
         -3:
     ]
@@ -95,12 +122,9 @@ def check_hover(page):
 def check_moved_target(page):
     page.open_pointer()
     page.call("hover", "#near")
-    page.eval(
-        "log.length = 0, window.onlog = () => { if (log.length === 12)"
-        " { far.style.left = '200px'; far.style.top = '300px'; } }, 1"
-    )
+    start_log(page, "move")
     page.call("click", "#far")
-    log = page.eval("log.splice(0)")
+    log = read_log(page)
     assert [e[4] for e in log if e[0] == "click"] == ["far"], log[-3:]
     down = next(e for e in log if e[0] == "mousedown")
     assert 200 <= down[1] < 290 and 300 <= down[2] < 330, down
@@ -108,34 +132,29 @@ def check_moved_target(page):
 
 def check_fleeing_target(page):
     page.open_pointer()
-    page.eval(
-        "window.onlog = () => { const e = log.at(-1); if (e[4] === 'far')"
-        " far.style.left = (e[1] > 400 ? 20 : 640) + 'px'; }, 1"
-    )
+    start_log(page, "flee")
     result = page.run("click", "#far")
     assert result.returncode != 0, result
-    kinds = {entry[0] for entry in page.eval("log")}
+    kinds = {entry[0] for entry in read_log(page)}
     assert kinds == {"mousemove"}, kinds
 
 
 def check_navigation(page):
     page.open_pointer()
     page.call("hover", "#near")
-    page.eval(
-        "log.length = 0, window.onlog = () => { if (log.length === 5) location.search = '?next'; }, 1"
-    )
+    start_log(page, "navigate")
     result = page.run("click", "#far")
     page.call("wait", "--load", "complete")
     assert page.eval("location.search") == "?next"
     assert result.returncode != 0, result
-    kinds = {entry[0] for entry in page.eval("log")}
+    kinds = {entry[0] for entry in read_log(page)}
     assert kinds <= {"mousemove"}, kinds
 
 
 def check_frame(page):
     page.open_pointer()
     page.call("click", page.frame_button())
-    assert page.eval("log.filter(e => e[0] === 'inner').length") == 1
+    assert [entry[0] for entry in read_log(page)].count("inner") == 1
 
 
 def check_direct(page):
@@ -143,10 +162,10 @@ def check_direct(page):
     human, direct = [], []
     for _ in range(5):
         human += [timed(page, "click", "#far"), timed(page, "click", "#near")]
-    page.eval("log.length = 0, 1")
+    start_log(page)
     for _ in range(5):
         direct += [timed(page, "click", "--direct", s) for s in ("#far", "#near")]
-    log = page.eval("log")
+    log = read_log(page)
     down = next(e for e in log if e[0] == "mousedown")
     assert down[1:3] == [685, 415], down
     assert len(moves(log)) <= 10, len(moves(log))

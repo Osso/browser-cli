@@ -442,9 +442,7 @@ class Page:
         self.open("pointer.html")
 
     def eval(self, expression):
-        return json.loads(
-            self.call("eval", f"JSON.stringify({{ value: ({expression}) }})")
-        )["value"]
+        return json.loads(self.call("eval", expression))
 
     def frame_button(self):
         return control(self.snapshot(), "Inner", "button")["ref"]
