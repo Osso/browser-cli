@@ -2,6 +2,8 @@
   let previous;
   const checkbox = action === "check" || action === "uncheck";
   const pointer = action === "click" || action === "hover" || checkbox;
+  const point = pointer && text ? JSON.parse(text) : undefined;
+  if (point) globalThis.pointerPosition = point;
   const textTypes = [
     "text",
     "search",
@@ -36,6 +38,12 @@
       ["x", "y", "width", "height"].every((key) =>
         previous.rect[key] === rect[key]
       );
+  }
+
+  function receives(el, rect, { x, y }) {
+    const [dx, dy] = [x - rect.x, y - rect.y];
+    return dx >= 0 && dy >= 0 && dx < rect.width && dy < rect.height &&
+      controls.bounds(el, true, { dx, dy }) !== null;
   }
 
   function chooseOption(el) {
@@ -102,7 +110,14 @@
       if (el.checked === (action === "check")) return true;
       rect.ref = controls.reference(el);
     }
-    if (pointer) return JSON.stringify(rect);
+    if (pointer) {
+      return JSON.stringify({
+        ...rect,
+        hit: point !== undefined && receives(el, rect, point),
+        from: globalThis.pointerPosition,
+        view: { x: 0, y: 0, width: innerWidth, height: innerHeight },
+      });
+    }
     if (el.type === "file" && el.localName === "input") return el;
     return write(el);
   };

@@ -4,7 +4,11 @@ version = "0.1.0"
 edition = "2024"
 description = "Browser automation CLI using Chrome DevTools Protocol"
 
+[workspace]
+members = ["pointer-path"]
+
 [dependencies]
+pointer-path = { path = "pointer-path" }
 tokio = { version = "1", features = ["full"] }
 clap = { version = "4", features = ["derive", "env"] }
 anyhow = "1"

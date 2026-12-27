@@ -388,6 +388,7 @@ async fn ambiguous_selector_rejects_click_fill_and_type_without_dispatch() {
     for command in [
         Command::Click {
             selector: ".duplicate".into(),
+            direct: false,
         },
         Command::Fill {
             selector: ".duplicate".into(),

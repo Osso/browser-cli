@@ -97,7 +97,7 @@ def check_controls(page):
     change_once(page, "uncheck", "#subscribe", "subscribe", False)
 
     before = page.eval("readControls()")
-    page.call("hover", preview)
+    page.call("hover", "--direct", preview)
     after = page.eval("readControls()")
     assert after == before | {"hovered": before["hovered"] + ["preview"]}, after
     assert page.eval("document.querySelector('#preview').matches(':hover')") is True

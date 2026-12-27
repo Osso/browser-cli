@@ -1,0 +1,7 @@
+[package]
+name = "pointer-path"
+version = "0.1.0"
+edition = "2024"
+description = "Timed pointer movement from a point to a target, shaped like a hand movement"
+
+[dependencies]

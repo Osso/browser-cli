@@ -271,7 +271,7 @@ browser-cli --browser chromium close            # Close selected tab (aliases: q
 ### Interactions
 
 ```bash
-browser-cli --browser chromium click <selector>           # Real CDP pointer click at visible element center
+browser-cli --browser chromium click <selector>           # Move the pointer like a hand, then click near the center; --direct skips the movement
 browser-cli --browser chromium type <selector> <text>     # Append text to element
 browser-cli --browser chromium fill <selector> <text>     # Clear and fill element
 browser-cli --browser chromium attach <selector> <file>   # Attach file(s) to input[type=file]
@@ -318,7 +318,7 @@ Use `snapshot -ic --scope '#form'` for a subtree. `snapshot -ic --diff` reports 
 
 ### Control actions
 
-Use `select '#country' it-IT` for an exact option value, `check '#notify'` or `uncheck '#notify'` for a checkbox, `hover '#preview'` to move the pointer, and `scroll down 300` to scroll the viewport by CSS pixels. Directions are `up`, `down`, `left` and `right`. Chromium supports these commands; each daemon requires the corresponding protocol command. WPE WebDriver does not support them.
+Use `select '#country' it-IT` for an exact option value, `check '#notify'` or `uncheck '#notify'` for a checkbox, `hover '#preview'` to move the pointer (`click` and `hover` use a [human-like movement](docs/specs/pointer-movement.md) unless you add `--direct`), and `scroll down 300` to scroll the viewport by CSS pixels. Directions are `up`, `down`, `left` and `right`. Chromium supports these commands; each daemon requires the corresponding protocol command. WPE WebDriver does not support them.
 
 ### Failed requests
 

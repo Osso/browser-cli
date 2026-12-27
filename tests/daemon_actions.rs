@@ -144,6 +144,12 @@ async fn daemon_actions_forward_targets_and_print_text_results() {
         (&["uncheck", "@e1"], "uncheck", json!("@e1"), "✓ Unchecked"),
         (&["hover", "@e1"], "hover", json!("@e1"), "✓ Hovered"),
         (
+            &["hover", "--direct", "@e1"],
+            "hover_direct",
+            json!("@e1"),
+            "✓ Hovered",
+        ),
+        (
             &["scroll", "down", "300"],
             "scroll",
             json!({"target": "", "x": 0, "y": 300}),
@@ -483,6 +489,9 @@ async fn daemon_click_reports_the_tabs_it_opened() {
         assert_stdout(&daemon, &click, request.clone(), none, "✓ Clicked\n").await;
         let text = "✓ Clicked\nOpened tab [12] Popped - https://example.test/pop\n";
         assert_stdout(&daemon, &click, request.clone(), &opened, text).await;
+        let direct = json!({"tab": 9, "command": "click_direct", "argument": "#pop"});
+        let args = ["click", "--direct", "#pop"];
+        assert_stdout(&daemon, &args, direct, &opened, text).await;
         let args = ["--json", "click", "#pop"];
         let response = json!({"ok": true, "result": opened});
         let output = daemon.exchange(&args, request.clone(), response).await;

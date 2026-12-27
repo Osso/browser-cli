@@ -132,7 +132,8 @@ def exercise(command, env, root):
         ["other", "change", upload.name],
     ]
     print("passed: trusted Save:Sample, text append, single upload events")
-    evaluate("setTimeout(()=>later.disabled=false,500)")
+    # The moving input covers this button for almost as long as a click waits.
+    evaluate("moving.style.animation='none';setTimeout(()=>later.disabled=false,500)")
     call("click", "#later")
     evaluate("setTimeout(()=>document.querySelector('#locked').readOnly=false,500)")
     call("fill", "#locked", "ready")

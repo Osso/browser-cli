@@ -622,7 +622,7 @@ fn print_page_result(name: &str, result: &serde_json::Value, json: bool) -> Resu
             println!("✓ {}", navigation_label(name));
         }
         "count" => println!("{}", parse_element_count(result)?),
-        "click" => print_click(result, json)?,
+        "click" | "click_direct" => print_click(result, json)?,
         "attr" => print_attribute(result, json)?,
         "eval" => {
             let text = result
@@ -854,10 +854,19 @@ fn command_request(backend: SharedBackend, command: Command) -> Result<(&'static
 
 fn interaction_request(backend: SharedBackend, command: Command) -> Result<(&'static str, String)> {
     let request = match command {
-        Command::Click { selector } => ("click", selector),
-        Command::Check { selector } => ("check", selector),
-        Command::Uncheck { selector } => ("uncheck", selector),
-        Command::Hover { selector } => ("hover", selector),
+        Command::Click {
+            selector,
+            direct: false,
+        } => ("click", selector),
+        Command::Click { selector, .. } => ("click_direct", selector),
+        Command::Hover {
+            selector,
+            direct: false,
+        } => ("hover", selector),
+        Command::Hover { selector, .. } => ("hover_direct", selector),
+        // The daemons set a checkbox without pointer input.
+        Command::Check { selector, .. } => ("check", selector),
+        Command::Uncheck { selector, .. } => ("uncheck", selector),
         Command::Select { selector, value } => (
             "select",
             serde_json::json!({"target":selector,"value":value}).to_string(),

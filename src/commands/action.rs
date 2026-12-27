@@ -1,15 +1,24 @@
-use super::{
-    BrowserConfig, CdpConnection, cdp, click_point, mouse_click_events, resolve_upload_paths,
-};
+use super::{BrowserConfig, CdpConnection, cdp, resolve_upload_paths};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use tokio::time::{Duration, sleep, timeout};
 
-pub async fn cmd_pointer(config: &BrowserConfig, selector: &str, action: &str) -> Result<()> {
+mod pointer;
+
+pub async fn cmd_pointer(
+    config: &BrowserConfig,
+    selector: &str,
+    action: &str,
+    direct: bool,
+) -> Result<()> {
     let mut cdp = cdp::connect_selected(config).await?;
     let target = perform(&mut cdp, selector, action, "").await?;
     if target != true {
-        dispatch_pointer(&mut cdp, action, &target).await?;
+        if direct {
+            pointer::act_directly(&mut cdp, action, &target).await?;
+        } else {
+            pointer::act(&mut cdp, selector, action, target).await?;
+        }
     }
     println!(
         "✓ {}",
@@ -20,28 +29,6 @@ pub async fn cmd_pointer(config: &BrowserConfig, selector: &str, action: &str) -
             _ => "Unchecked",
         }
     );
-    Ok(())
-}
-
-async fn dispatch_pointer(cdp: &mut CdpConnection, action: &str, target: &Value) -> Result<()> {
-    let (x, y) = click_point(target)?;
-    if action == "hover" {
-        cdp.send(
-            "Input.dispatchMouseEvent",
-            json!({"type":"mouseMoved","x":x,"y":y}),
-        )
-        .await?;
-        return Ok(());
-    }
-    for (_, params) in mouse_click_events((x, y)) {
-        cdp.send("Input.dispatchMouseEvent", params).await?;
-    }
-    if matches!(action, "check" | "uncheck") {
-        let script = format!("controls.select({})[0].checked", target["ref"]);
-        if crate::controls::evaluate(cdp, &script, true).await? != (action == "check") {
-            bail!("Checkbox did not reach requested state");
-        }
-    }
     Ok(())
 }
 

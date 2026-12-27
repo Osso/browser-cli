@@ -229,12 +229,14 @@
     return !root.host || hit(root.host, x, y);
   }
 
-  function bounds(el, pointer) {
+  // `aim` is the place in the target that must receive the pointer; default: its center.
+  function bounds(el, pointer, aim) {
     const rect = el.getBoundingClientRect();
     let { x, y, width, height } = rect;
     let node = el;
     while (true) {
-      if (pointer && !hit(node, x + width / 2, y + height / 2)) return null;
+      const { dx, dy } = aim ?? { dx: width / 2, dy: height / 2 };
+      if (pointer && !hit(node, x + dx, y + dy)) return null;
       if (node.ownerDocument === document) return { x, y, width, height };
       node = frameOf(node.ownerDocument);
       const frame = node.getBoundingClientRect();

@@ -63,7 +63,7 @@ Key CDP methods used:
 - `Page.navigate`, `Page.goBack`, `Page.goForward`, `Page.reload`, `Page.close`
 - `Page.captureScreenshot`
 - `Runtime.evaluate` (for DOM inspection and value injection)
-- `Input.dispatchMouseEvent` (for real pointer clicks at visible element centers)
+- `Input.dispatchMouseEvent` (for real pointer movement and clicks; see `docs/specs/pointer-movement.md`)
 - `Input.dispatchKeyEvent`
 - `Target.createTarget`, `Target.closeTarget`, `Target.activateTarget`
 

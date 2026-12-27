@@ -529,7 +529,7 @@ async fn dispatch(
     match command {
         Command::Open { url } => open_url(driver, &url).await,
         Command::Close => close_session(driver, session).await,
-        Command::Click { selector } => click_element(driver, &selector).await,
+        Command::Click { selector, .. } => click_element(driver, &selector).await,
         Command::Type { selector, text } => send_text(driver, &selector, &text, false).await,
         Command::Fill { selector, text } => send_text(driver, &selector, &text, true).await,
         Command::Press { key } => press_key(driver, &key).await,

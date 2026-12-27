@@ -107,6 +107,7 @@ dependencies = [
  "futures",
  "image",
  "libc",
+ "pointer-path",
  "reqwest",
  "rmp-serde",
  "secrets-broker-client",
@@ -1032,6 +1033,10 @@ dependencies = [
  "flate2",
  "miniz_oxide 0.8.9",
 ]
+
+[[package]]
+name = "pointer-path"
+version = "0.1.0"
 
 [[package]]
 name = "potential_utf"

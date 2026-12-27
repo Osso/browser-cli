@@ -128,7 +128,12 @@ enum Command {
     #[command(visible_alias = "quit", visible_alias = "exit")]
     Close,
     /// Click a unique CSS, role/name or reference target
-    Click { selector: String },
+    Click {
+        selector: String,
+        /// Skip the human-like pointer movement
+        #[arg(long)]
+        direct: bool,
+    },
     /// Select one enabled option by exact value
     Select {
         selector: String,
@@ -136,11 +141,26 @@ enum Command {
         value: String,
     },
     /// Check a checkbox unless it is already checked
-    Check { selector: String },
+    Check {
+        selector: String,
+        /// Skip the human-like pointer movement
+        #[arg(long)]
+        direct: bool,
+    },
     /// Clear a checkbox unless it is already clear
-    Uncheck { selector: String },
+    Uncheck {
+        selector: String,
+        /// Skip the human-like pointer movement
+        #[arg(long)]
+        direct: bool,
+    },
     /// Move the pointer to a control
-    Hover { selector: String },
+    Hover {
+        selector: String,
+        /// Skip the human-like pointer movement
+        #[arg(long)]
+        direct: bool,
+    },
     /// Scroll the viewport in CSS pixels
     Scroll {
         #[arg(value_enum)]
@@ -586,10 +606,18 @@ async fn run_basic_page_command(
 
 async fn run_interaction(command: Command, browser: &cdp::BrowserConfig) -> Result<()> {
     match command {
-        Command::Click { selector } => commands::cmd_pointer(browser, &selector, "click").await,
-        Command::Hover { selector } => commands::cmd_pointer(browser, &selector, "hover").await,
-        Command::Check { selector } => commands::cmd_pointer(browser, &selector, "check").await,
-        Command::Uncheck { selector } => commands::cmd_pointer(browser, &selector, "uncheck").await,
+        Command::Click { selector, direct } => {
+            commands::cmd_pointer(browser, &selector, "click", direct).await
+        }
+        Command::Hover { selector, direct } => {
+            commands::cmd_pointer(browser, &selector, "hover", direct).await
+        }
+        Command::Check { selector, direct } => {
+            commands::cmd_pointer(browser, &selector, "check", direct).await
+        }
+        Command::Uncheck { selector, direct } => {
+            commands::cmd_pointer(browser, &selector, "uncheck", direct).await
+        }
         Command::Select { selector, value } => {
             commands::cmd_select(browser, &selector, &value).await
         }
