@@ -8,6 +8,15 @@ use std::time::Duration;
 /// Movements shorter than this many pixels need no correction.
 const CORRECTION_DISTANCE: f64 = 60.0;
 
+/// Points stay this far inside the right and bottom edge of the view.
+const EDGE: f64 = 0.01;
+
+/// No movement takes longer.
+pub const MAX_DURATION: Duration = Duration::from_millis(1200);
+
+/// No movement has more steps.
+pub const MAX_STEPS: usize = 151;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
     pub x: f64,
@@ -44,7 +53,8 @@ pub fn press_duration(seed: u64) -> Duration {
 }
 
 /// The moves from `from` to a point near the center of `target`. All points are in `view`.
-/// The last step is the point to press.
+/// The last step is the point to press. It is inside `target` if the center of `target` is in `view`.
+/// A `target` without size gives its exact position.
 pub fn movement(from: Point, target: Rect, view: Rect, seed: u64) -> Vec<Step> {
     let mut random = Random(seed);
     let end = clamp(point_near_center(target, &mut random), view);
@@ -194,8 +204,7 @@ fn point_near_center(target: Rect, random: &mut Random) -> Point {
 }
 
 fn clamp(point: Point, view: Rect) -> Point {
-    let within =
-        |value: f64, start: f64, size: f64| value.max(start).min(start + (size - 1.0).max(0.0));
+    let within = |value: f64, start: f64, size: f64| value.min(start + size - EDGE).max(start);
     Point {
         x: within(point.x, view.x, view.width),
         y: within(point.y, view.y, view.height),
@@ -270,7 +279,7 @@ mod tests {
             assert!(steps.windows(2).all(|pair| pair[0].at <= pair[1].at));
             let total = steps.last().unwrap().at;
             assert!(
-                total < Duration::from_millis(1300),
+                total <= MAX_DURATION && steps.len() <= MAX_STEPS,
                 "seed {seed}: {total:?}"
             );
 
@@ -328,6 +337,45 @@ mod tests {
             }
             let end = steps.last().unwrap().point;
             assert!((1190.0..1200.0).contains(&end.x) && (0.0..4.0).contains(&end.y));
+        }
+    }
+
+    #[test]
+    fn far_and_tiny_targets_keep_the_limits_and_the_end_inside() {
+        let view = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 8000.0,
+            height: 4000.0,
+        };
+        for size in [0.5, 1.0, 3.0] {
+            let target = Rect {
+                x: 8000.0 - size,
+                y: 4000.0 - size,
+                width: size,
+                height: size,
+            };
+            for seed in 0..500 {
+                let steps = movement(Point { x: 0.0, y: 0.0 }, target, view, seed);
+                let Step { at, point } = *steps.last().unwrap();
+                assert!(at <= MAX_DURATION && steps.len() <= MAX_STEPS);
+                assert!(target.x < point.x && point.x < target.x + size);
+                assert!(target.y < point.y && point.y < target.y + size);
+            }
+        }
+    }
+
+    #[test]
+    fn target_without_size_is_reached_exactly_even_from_its_own_position() {
+        let at = Point { x: 300.0, y: 200.0 };
+        let target = Rect {
+            x: 300.0,
+            y: 200.0,
+            width: 0.0,
+            height: 0.0,
+        };
+        for from in [at, FROM] {
+            assert_eq!(movement(from, target, VIEW, 1).last().unwrap().point, at);
         }
     }
 

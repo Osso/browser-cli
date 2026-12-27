@@ -19,6 +19,8 @@ const MAX_REQUEST_BYTES: usize = 16 * 1024;
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_SCREENSHOT_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
+/// The daemons give these commands 10 s: page load, target checks, movement and the page handlers.
+const POINTER_TIMEOUT: Duration = Duration::from_secs(12);
 const ENPASS_FILL_TIMEOUT: Duration = Duration::from_secs(70);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,10 +102,10 @@ async fn send_with_limit(
     request: &Request<'_>,
     max_response_bytes: usize,
 ) -> Result<serde_json::Value> {
-    let deadline = if request.command == "enpass_fill" {
-        ENPASS_FILL_TIMEOUT
-    } else {
-        IO_TIMEOUT
+    let deadline = match request.command {
+        "enpass_fill" => ENPASS_FILL_TIMEOUT,
+        "click" | "hover" | "click_direct" | "hover_direct" => POINTER_TIMEOUT,
+        _ => IO_TIMEOUT,
     };
     timeout(
         deadline,
