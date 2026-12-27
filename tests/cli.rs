@@ -551,7 +551,7 @@ fn browser_rejects_unsupported_commands_without_fallback() {
     assert!(
         String::from_utf8(output.stderr)
             .unwrap()
-            .contains("not supported by --browser browser")
+            .contains("--browser browser supports only snapshot --interactive --compact")
     );
 }
 
