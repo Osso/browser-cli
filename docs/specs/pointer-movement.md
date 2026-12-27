@@ -15,7 +15,7 @@ The pointer exists only in the page. The desktop cursor does not move.
 - [x] Chromium: a movement starts where the last command in this document left the pointer. In a new document it starts at a random point.
 - [ ] Daemons: a movement starts at the last CLI pointer position in the tab, or at a random point if there is none in the view.
 - [x] Chromium: after the movement the target is checked again. If the pointer does not hit it, the pointer moves again, now to the exact center. After four movements without a hit the command fails and does not press.
-- [ ] Daemons: the same check before the press.
+- [ ] Daemons: the same check before the press, with at most three movements. Open fault: on a target that always moves, the press can land beside it (Browser `eb16299c`).
 - [x] Chromium: the button stays down for 50 to 110 ms.
 - [ ] Daemons: the same press duration. A tab that closes, navigates or shows a dialog during the movement ends the command without a press.
 - [x] Chromium: `check` and `uncheck` use the same input as `click`. The daemons set a checkbox without pointer input.
@@ -34,4 +34,4 @@ The pointer exists only in the page. The desktop cursor does not move.
 ## Code
 - `pointer-path/` — the path generator, shared with the Browser daemon. `cargo run -p pointer-path --example draw` prints sample paths as SVG.
 - `src/commands/action/pointer.rs` — Chromium dispatch and target check.
-- `tests/chromium_pointer.py` — live DOM events: path, variation, moving target, frame, `--direct`.
+- `tests/pointer_cases.py` — live DOM events: path, variation, moving target, navigation, frame, `--direct`. `tests/chromium_pointer.py` runs them on Chromium, `tests/private_seat.py` on both daemons.
