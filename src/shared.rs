@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
@@ -13,6 +14,8 @@ pub(crate) use downloads::DownloadsArgs;
 
 const BROWSER_SOCKET_RELATIVE_PATH: &str = "browser/shared-tab.sock";
 const AGENT_SOCKET_RELATIVE_PATH: &str = "browser-agent/shared-tab.sock";
+/// Holds one runtime directory for each managed project that has its own browser.
+const PROJECT_BROWSERS_DIR: &str = "/run/pi-agent-browser";
 const BROWSER_SESSION_STORE_DIR: &str = "browser-cli/shared-sessions";
 const AGENT_SESSION_STORE_DIR: &str = "browser-cli/agent-sessions";
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
@@ -1004,10 +1007,30 @@ async fn send_to_socket_with_limit(
     request: &Request<'_>,
     max_response_bytes: usize,
 ) -> Result<serde_json::Value> {
-    let mut stream = UnixStream::connect(socket)
-        .await
-        .with_context(|| format!("Failed to connect to browser socket {}", socket.display()))?;
+    let mut stream = UnixStream::connect(socket).await.map_err(|error| {
+        let hint = connect_hint(socket, error.kind());
+        let failure = format!(
+            "Failed to connect to browser socket {}{hint}",
+            socket.display()
+        );
+        anyhow::Error::new(error).context(failure)
+    })?;
     exchange(&mut stream, request, max_response_bytes).await
+}
+
+fn connect_hint(socket: &Path, error: ErrorKind) -> &'static str {
+    if !matches!(error, ErrorKind::NotFound | ErrorKind::ConnectionRefused) {
+        return "";
+    }
+    let has_no_browser = socket
+        .ancestors()
+        .find(|path| path.parent() == Some(Path::new(PROJECT_BROWSERS_DIR)))
+        .is_some_and(|project| !project.exists());
+    if has_no_browser {
+        ": this project has no browser of its own. Pass `host` (for example aso), or ask Maintenance for a browser"
+    } else {
+        ": the browser does not run now"
+    }
 }
 
 async fn exchange(

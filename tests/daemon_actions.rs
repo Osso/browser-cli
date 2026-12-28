@@ -746,6 +746,38 @@ async fn wait_continues_while_a_navigation_replaces_the_document() {
     }
 }
 
+#[tokio::test]
+async fn a_missing_socket_tells_a_stopped_browser_from_a_project_without_one() {
+    let runtime = std::env::temp_dir().join(format!("bcli-stopped-{}", std::process::id()));
+    fs::create_dir(&runtime).unwrap();
+    let no_project = "/run/pi-agent-browser/bcli-test-no-such-project";
+    for (directory, message) in [
+        (
+            no_project,
+            "this project has no browser of its own. Pass `host`",
+        ),
+        (runtime.to_str().unwrap(), "the browser does not run now"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_browser-cli"))
+            .args(["--browser", "agent", "capabilities"])
+            .env("XDG_RUNTIME_DIR", directory)
+            .env("PATH", stand_in_signer_path())
+            .env_remove("BROWSER_CLI_BROWSER")
+            .env_remove("BROWSER_CLI_SESSION")
+            .env_remove("BROWSER_CLI_TAB")
+            .output()
+            .await
+            .unwrap();
+        assert!(!output.status.success());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        let expected = format!(
+            "Failed to connect to browser socket {directory}/browser-agent/shared-tab.sock: {message}"
+        );
+        assert!(stderr.contains(&expected), "{stderr}");
+    }
+    fs::remove_dir(&runtime).unwrap();
+}
+
 fn refusal(reason: &str) -> Value {
     json!({"ok": false, "error": reason})
 }

@@ -53,6 +53,10 @@ VERIFIED on 2026-12-25 with installed CLI `bab0689`: the private-seat suite pass
 - [x] `get`, `snapshot -ic`, `find` and `screenshot` repeat on the same two errors. No new attempt starts after 15 s; then they fail with the last error. Browser waits 3 s for a document in each attempt.
 - [x] Commands that change the page repeat only on `target document is not ready`, which Browser reports before it does anything. They fail at once on `document changed`, because a part of the operation can be done. A dialog reply is never repeated.
 
+### Missing browser
+
+- [ ] Without a socket, or with a socket that nobody serves, each command fails at once and says that the browser does not run now. If `/run/pi-agent-browser/<project>` does not exist, it says instead that the project has no browser of its own, and to pass `host` or ask Maintenance.
+
 ### Unsupported commands
 
 - [x] A command that the backend does not support fails before any browser connection. The error names the command, and the command or backend that works instead.
