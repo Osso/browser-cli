@@ -55,7 +55,7 @@ VERIFIED on 2026-12-25 with installed CLI `bab0689`: the private-seat suite pass
 
 ### Missing browser
 
-- [ ] Without a socket, or with a socket that nobody serves, each command fails at once and says that the browser does not run now. If `/run/pi-agent-browser/<project>` does not exist, it says instead that the project has no browser of its own, and to pass `host` or ask Maintenance.
+- [x] Without a socket, or with a socket that nobody serves, each command fails at once and says that the browser does not run now. If `/run/pi-agent-browser/<project>` does not exist, it says instead that the project has no browser of its own, and to pass `host` or ask Maintenance.
 
 ### Unsupported commands
 
