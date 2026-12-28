@@ -50,12 +50,12 @@ VERIFIED on 2026-12-25 with installed CLI `bab0689`: the private-seat suite pass
 ### Waits
 
 - [x] `wait` directly after `open` continues while the navigation replaces the document (`document changed`, `target document is not ready`), until its own timeout. Other errors end it at once.
-- [ ] `get`, `snapshot -ic`, `find` and `screenshot` repeat on the same two errors. No new attempt starts after 15 s; then they fail with the last error. Browser waits 3 s for a document in each attempt.
-- [ ] Commands that change the page repeat only on `target document is not ready`, which Browser reports before it does anything. They fail at once on `document changed`, because a part of the operation can be done. A dialog reply is never repeated.
+- [x] `get`, `snapshot -ic`, `find` and `screenshot` repeat on the same two errors. No new attempt starts after 15 s; then they fail with the last error. Browser waits 3 s for a document in each attempt.
+- [x] Commands that change the page repeat only on `target document is not ready`, which Browser reports before it does anything. They fail at once on `document changed`, because a part of the operation can be done. A dialog reply is never repeated.
 
 ### Unsupported commands
 
-- [ ] A command that the backend does not support fails before any browser connection. The error names the command, and the command or backend that works instead.
+- [x] A command that the backend does not support fails before any browser connection. The error names the command, and the command or backend that works instead.
 
 ### Full-page screenshots
 
