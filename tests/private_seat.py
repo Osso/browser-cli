@@ -223,7 +223,7 @@ def main():
             ],
             env=seat.env,
             check=True,
-            timeout=300,
+            timeout=420,
         )
 
 

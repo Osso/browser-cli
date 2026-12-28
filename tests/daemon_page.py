@@ -291,6 +291,7 @@ def serve_pages(tls):
         });</script>""",
         "primary.html": error_page("primary"),
         "second.html": error_page("second"),
+        "slow.html": "<!doctype html><title>Slow fixture</title>",
         "clean.html": '<!doctype html><title>Clean fixture</title><p id="clean-loaded">Clean document</p>',
         "controls.html": CONTROLS_PAGE,
         "edits.html": EDITS_PAGE,
@@ -322,6 +323,8 @@ def serve_pages(tls):
             requests[name] += 1
             if name in ("clean.html", "late.bin"):
                 sleep(0.65)
+            if name == "slow.html":
+                sleep(6)
             if name == "pending.svg":
                 pending.set()
                 if not release.wait(20):
@@ -690,6 +693,14 @@ def check_settled_title(page):
     page.text("#clean-loaded", "Clean document")
 
 
+def check_slow_document(page):
+    """A read waits for a document that takes longer than Browser's own 3 s."""
+    page.open("controls.html")
+    page.call("open", f"{page.origin}/slow.html")
+    title = page.call("get", "title")
+    require(title == "Slow fixture", title)
+
+
 def record_case(failures, name, action, *args):
     try:
         action(*args)
@@ -804,6 +815,7 @@ def exercise(binary, backend, env, socket, failures, args, sessions):
             record_case(
                 failures, "settled title after open", check_settled_title, primary
             )
+            record_case(failures, "read of a slow document", check_slow_document, primary)
             record_case(
                 failures,
                 "wait predicates and timeouts",

@@ -4,10 +4,10 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::PathBuf;
 use std::process::{Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 use tokio::time::timeout;
 
 const BACKENDS: [(&str, &str); 2] = [("browser", "browser"), ("agent", "browser-agent")];
@@ -49,8 +49,8 @@ impl FakeDaemon {
         self.exchange_sequence(args, &[(request, response)]).await
     }
 
-    async fn exchange_sequence(&self, args: &[&str], exchanges: &[(Value, Value)]) -> Output {
-        let child = Command::new(env!("CARGO_BIN_EXE_browser-cli"))
+    fn spawn(&self, args: &[&str]) -> Child {
+        Command::new(env!("CARGO_BIN_EXE_browser-cli"))
             .args(["--browser", self.backend, "--tab", "9"])
             .args(args)
             .env("HOME", &self.runtime)
@@ -64,8 +64,11 @@ impl FakeDaemon {
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
-            .unwrap();
-        let output = child.wait_with_output();
+            .unwrap()
+    }
+
+    async fn exchange_sequence(&self, args: &[&str], exchanges: &[(Value, Value)]) -> Output {
+        let output = self.spawn(args).wait_with_output();
         tokio::pin!(output);
         timeout(EXCHANGE_TIMEOUT, async {
             for (request, response) in exchanges {
@@ -741,6 +744,84 @@ async fn wait_continues_while_a_navigation_replaces_the_document() {
             .await;
         assert!(output.status.success(), "{output:?}");
     }
+}
+
+fn refusal(reason: &str) -> Value {
+    json!({"ok": false, "error": reason})
+}
+
+#[tokio::test]
+async fn reads_repeat_while_a_navigation_replaces_the_document() {
+    let reads: [(&[&str], &str, &str); 7] = [
+        (&["get", "title"], "title", ""),
+        (&["get", "url"], "url", ""),
+        (&["get", "text"], "text", ""),
+        (&["get", "html", "#key"], "html", "#key"),
+        (&["get", "value", "#key"], "value", "#key"),
+        (&["get", "count", "#key"], "count", "#key"),
+        (&["snapshot", "-ic"], "snapshot", ""),
+    ];
+    for (backend, socket_dir) in BACKENDS {
+        for (args, command, argument) in reads {
+            let daemon = FakeDaemon::bind(backend, socket_dir);
+            let request = json!({"tab": 9, "command": command, "argument": argument});
+            let result = if command == "snapshot" { "[]" } else { "1" };
+            let output = daemon
+                .exchange_sequence(
+                    args,
+                    &[
+                        (request.clone(), refusal("target document is not ready")),
+                        (request.clone(), refusal("document changed")),
+                        (request, json!({"ok": true, "result": result})),
+                    ],
+                )
+                .await;
+            assert!(output.status.success(), "{backend} {args:?}: {output:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_page_change_repeats_only_if_browser_did_nothing() {
+    let daemon = FakeDaemon::bind("agent", "browser-agent");
+    let request = json!({"tab": 9, "command": "press", "argument": "Enter"});
+    let output = daemon
+        .exchange_sequence(
+            &["press", "Enter"],
+            &[
+                (request.clone(), refusal("target document is not ready")),
+                (request, refusal("document changed")),
+            ],
+        )
+        .await;
+    assert!(!output.status.success());
+    assert_eq!(output.stderr, b"Error: Browser press: document changed\n");
+}
+
+#[tokio::test]
+async fn a_read_returns_the_last_error_after_the_retry_limit() {
+    let daemon = FakeDaemon::bind("agent", "browser-agent");
+    let request = json!({"tab": 9, "command": "title", "argument": ""});
+    let not_ready = refusal("target document is not ready");
+    let start = Instant::now();
+    let output = daemon.spawn(&["get", "title"]).wait_with_output();
+    tokio::pin!(output);
+    let output = timeout(Duration::from_secs(25), async {
+        loop {
+            tokio::select! {
+                output = &mut output => return output.unwrap(),
+                () = daemon.reply(&request, &not_ready) => {}
+            }
+        }
+    })
+    .await
+    .expect("the retries must end");
+    assert!(start.elapsed() >= Duration::from_secs(15));
+    assert!(!output.status.success());
+    assert_eq!(
+        output.stderr,
+        b"Error: Browser title: target document is not ready\n"
+    );
 }
 
 #[tokio::test]

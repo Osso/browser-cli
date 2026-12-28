@@ -163,6 +163,7 @@ browser-cli --session research screenshot --full --format png page.png
 
 - `click` does not move the session to a tab that it opened. Close that tab with `--tab ID close`.
 - Clipboard keys such as `Control+v` fail with `unsupported key`, because all tabs share the engine clipboard.
+- Directly after `open`, reads (`get`, `snapshot -ic`, `find`, `screenshot`) wait up to about 15 s for the new document.
 - `get value`, `get attr` and `get html` do not return passwords. This prevents accidental reads; `eval` can still read the page.
 - `save-secret` prints only the character count and the path. It needs one non-empty match, and refuses password inputs and existing files. The file is on the CLI's host.
 - Downloads go to the daemon user's XDG download directory, on the daemon's host. Existing files are never overwritten.

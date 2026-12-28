@@ -542,17 +542,49 @@ fn browser_inspects_the_selected_tab_and_prints_json_values() {
 }
 
 #[test]
-fn browser_rejects_unsupported_commands_without_fallback() {
-    let output = browser_cli(
-        &["--browser", "browser", "--tab", "9", "snapshot", "--full"],
-        &[("XDG_RUNTIME_DIR", "/tmp")],
-    );
-    assert!(!output.status.success());
-    assert!(
-        String::from_utf8(output.stderr)
-            .unwrap()
-            .contains("--browser browser supports only snapshot --interactive --compact")
-    );
+fn daemon_backends_name_the_unsupported_command_and_what_works_instead() {
+    let unlock = ["broker-unlock", "--current-origin"];
+    let cases: [(&str, &[&str], &str, &str); 5] = [
+        (
+            "browser",
+            &["snapshot", "--full"],
+            "--browser browser supports only snapshot --interactive --compact",
+            "get text",
+        ),
+        (
+            "agent",
+            &["eval", "1"],
+            "eval is not supported by --browser agent",
+            "--browser chromium",
+        ),
+        (
+            "browser",
+            &unlock,
+            "broker-unlock is not supported by --browser browser",
+            "enpass-fill",
+        ),
+        (
+            "agent",
+            &unlock,
+            "broker-unlock is not supported by --browser agent",
+            "ask the user to log in",
+        ),
+        (
+            "agent",
+            &["broker-fill", "--current-origin"],
+            "broker-fill is not supported by --browser agent",
+            "--browser chromium",
+        ),
+    ];
+    for (backend, args, refusal, alternative) in cases {
+        // Without a tab: the refusal must not depend on one.
+        let args = [&["--browser", backend], args].concat();
+        let output = browser_cli(&args, &[("XDG_RUNTIME_DIR", "/tmp")]);
+        assert!(!output.status.success());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains(refusal), "{args:?}: {stderr}");
+        assert!(stderr.contains(alternative), "{args:?}: {stderr}");
+    }
 }
 
 #[test]

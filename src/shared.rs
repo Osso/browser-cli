@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
-use tokio::time::{Duration, timeout};
+use tokio::time::{Duration, Instant, sleep, timeout};
 
 use crate::{Command, DialogCommand, GetCommand, TabsCommand};
 mod downloads;
@@ -22,6 +22,13 @@ const IO_TIMEOUT: Duration = Duration::from_secs(5);
 /// The daemons give these commands 10 s: page load, target checks, movement and the page handlers.
 const POINTER_TIMEOUT: Duration = Duration::from_secs(12);
 const ENPASS_FILL_TIMEOUT: Duration = Duration::from_secs(70);
+/// No new attempt starts after this time; Browser itself waits 3 s for a document in each one.
+const DOCUMENT_RETRY_LIMIT: Duration = Duration::from_secs(15);
+const DOCUMENT_RETRY_PAUSE: Duration = Duration::from_millis(100);
+/// Browser refuses with this reason before it does anything.
+const DOCUMENT_NOT_READY: &str = "target document is not ready";
+/// A new document replaced the old one, possibly after a part of the operation.
+const DOCUMENT_CHANGED: &str = "document changed";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SharedBackend {
@@ -115,7 +122,42 @@ async fn send_with_limit(
     .context("Browser socket I/O timed out")?
 }
 
+/// Sends a request, and repeats it while a navigation replaces the document.
 async fn send(
+    backend: SharedBackend,
+    tab: u64,
+    command: &str,
+    argument: &str,
+    instance: Option<&str>,
+) -> Result<serde_json::Value> {
+    let start = Instant::now();
+    loop {
+        match send_once(backend, tab, command, argument, instance).await {
+            Err(error) if can_repeat(command, &error) && start.elapsed() < DOCUMENT_RETRY_LIMIT => {
+                sleep(DOCUMENT_RETRY_PAUSE).await;
+            }
+            result => return result,
+        }
+    }
+}
+
+fn can_repeat(command: &str, error: &anyhow::Error) -> bool {
+    has_reason(error, DOCUMENT_NOT_READY)
+        || (only_reads(command) && has_reason(error, DOCUMENT_CHANGED))
+}
+
+fn only_reads(command: &str) -> bool {
+    matches!(
+        command,
+        "title" | "text" | "url" | "html" | "value" | "attr" | "count" | "snapshot"
+    ) || command.starts_with("screenshot")
+}
+
+fn has_reason(error: &anyhow::Error, reason: &str) -> bool {
+    error.to_string().ends_with(reason)
+}
+
+async fn send_once(
     backend: SharedBackend,
     tab: u64,
     command: &str,
@@ -238,7 +280,7 @@ async fn dialog(
         return print_dialog(&result, json);
     };
     let argument = serde_json::to_string(&reply)?;
-    let result = send(backend, tab, "dialog_reply", &argument, Some(&instance)).await?;
+    let result = send_once(backend, tab, "dialog_reply", &argument, Some(&instance)).await?;
     if result != "ok" {
         bail!("Browser did not confirm the dialog reply");
     }
@@ -426,7 +468,9 @@ async fn wait_command(
     };
     condition
         .until(args.timeout_ms.unwrap_or(30_000), async || {
-            let result = match send(backend, tab, command, &argument, instance.as_deref()).await {
+            // This wait has its own timeout.
+            let reply = send_once(backend, tab, command, &argument, instance.as_deref()).await;
+            let result = match reply {
                 Err(error) if is_between_documents(&error) => return Ok(false),
                 result => result?,
             };
@@ -446,10 +490,7 @@ async fn wait_command(
 
 /// The daemon refuses a page operation while a navigation replaces the document.
 fn is_between_documents(error: &anyhow::Error) -> bool {
-    let message = error.to_string();
-    ["document changed", "target document is not ready"]
-        .iter()
-        .any(|reason| message.ends_with(reason))
+    has_reason(error, DOCUMENT_CHANGED) || has_reason(error, DOCUMENT_NOT_READY)
 }
 
 fn parse_element_count(result: &serde_json::Value) -> Result<u64> {
@@ -564,8 +605,8 @@ async fn run_page_command(
     selection: TargetSelection,
     json: bool,
 ) -> Result<()> {
-    let (tab_id, instance) = resolve_tab(backend, selection).await?;
     let (name, argument) = command_request(backend, command)?;
+    let (tab_id, instance) = resolve_tab(backend, selection).await?;
     let instance = if name == "enpass_fill" {
         Some(fetch_tab_instance(backend, tab_id, instance, "Enpass fill").await?)
     } else {
@@ -888,15 +929,29 @@ fn interaction_request(backend: SharedBackend, command: Command) -> Result<(&'st
         }
         Command::Press { key } => ("press", key),
         Command::Snapshot(_) => bail!(
-            "--browser {} supports only snapshot --interactive --compact (-ic)",
+            "--browser {} supports only snapshot --interactive --compact (-ic), with --scope or --diff. For page text use `get text`; other snapshot options need --browser chromium",
             backend.flag_name()
         ),
-        _ => bail!(
-            "Command is not supported by --browser {}",
+        Command::Eval { .. } => bail!(
+            "eval is not supported by --browser {}. Read the page with `get`, `snapshot -ic` or `wait`; JavaScript needs --browser browser or --browser chromium",
             backend.flag_name()
         ),
+        Command::BrokerUnlock { .. } => return Err(broker_unsupported(backend, "broker-unlock")),
+        Command::BrokerFill { .. } => return Err(broker_unsupported(backend, "broker-fill")),
+        _ => unreachable!("`run` or `command_request` handles every other command"),
     };
     Ok(request)
+}
+
+fn broker_unsupported(backend: SharedBackend, command: &str) -> anyhow::Error {
+    let login = match backend {
+        SharedBackend::Browser => "Use `enpass-fill --origin ORIGIN --username NAME`",
+        SharedBackend::Agent => "Agent has no login fill: ask the user to log in",
+    };
+    anyhow::anyhow!(
+        "{command} is not supported by --browser {}. {login}; {command} needs --browser chromium",
+        backend.flag_name()
+    )
 }
 
 fn enpass_argument(origin: &str, username: &str) -> Result<String> {
