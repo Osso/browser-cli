@@ -241,6 +241,26 @@ async fn daemon_snapshot_decodes_scoped_diff_as_json() {
 }
 
 #[tokio::test]
+async fn daemon_find_keeps_the_snapshot_diff_baseline() {
+    let request = json!({
+        "tab": 9,
+        "command": "snapshot",
+        "argument": {"scope": null, "diff": false, "baseline": false}
+    });
+    let exchanges = [
+        capabilities_exchange(&["snapshot", "snapshot_refs"]),
+        (request, json!({"ok": true, "result": "[]"})),
+    ];
+    for (backend, socket_dir) in BACKENDS {
+        let daemon = FakeDaemon::bind(backend, socket_dir);
+        let output = daemon
+            .exchange_sequence(&["--json", "find", "Save"], &exchanges)
+            .await;
+        assert_eq!(parse_stdout_json(output), json!([]), "{backend}");
+    }
+}
+
+#[tokio::test]
 async fn daemon_scoped_snapshot_diff_and_find_require_snapshot_refs() {
     let cases: &[&[&str]] = &[
         &["snapshot", "-ic", "--scope", "#a"],

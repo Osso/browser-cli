@@ -392,7 +392,9 @@ async fn search(
 ) -> Result<()> {
     let (tab, instance) = resolve_tab(backend, selection).await?;
     require_snapshot_refs(backend).await?;
-    let result = send(backend, tab, "snapshot", "", instance.as_deref()).await?;
+    // The search must not replace the baseline of the next snapshot diff.
+    let argument = serde_json::json!({"scope": null, "diff": false, "baseline": false}).to_string();
+    let result = send(backend, tab, "snapshot", &argument, instance.as_deref()).await?;
     let text = result
         .as_str()
         .context("Invalid browser snapshot response")?;
