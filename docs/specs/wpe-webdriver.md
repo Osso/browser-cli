@@ -7,6 +7,7 @@
 - [x] Require `--port`; connect only to `127.0.0.1:<port>` using W3C WebDriver.
 - [x] Require an absolute existing `BROWSER_CLI_WPE_BINARY` and request WPE with `--automation`.
 - [x] Require a named `--session` or `BROWSER_CLI_SESSION`; keep each name bound to its own WebDriver session and serialize commands for that name.
+- [x] When the driver reports `invalid session id`, `open` replaces the stored session. Other commands remove the record and tell the user to run `open`.
 - [x] Require `--tab <handle>` when a named session has multiple window handles; reject handles outside that session.
 - [x] Support navigation, URL/title/text, CSS click/fill/type, active-element key press, selector/millisecond wait, interactive DOM label snapshot, and session close.
 - [x] Before native CSS click/fill/type, require exactly one match in the selected window. Multiple matches, invalid CSS, and unsupported probe responses fail without dispatch.

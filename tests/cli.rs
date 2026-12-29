@@ -179,7 +179,7 @@ fn browser_list_returns_existing_cli_json_fields_without_a_selector() {
     assert!(human.status.success());
     assert_eq!(
         String::from_utf8(human.stdout).unwrap().trim_end(),
-        " 0: [9] Example - https://example.com"
+        "  [9] Example - https://example.com"
     );
     std::fs::remove_dir_all(runtime).unwrap();
 }
@@ -426,7 +426,7 @@ fn browser_session_binding_sends_instance_and_rejects_stale_instance_after_resta
             "agent",
             "tabs",
             "switch",
-            "1",
+            "9",
         ],
         &env,
     );
@@ -990,7 +990,7 @@ fn enpass_fill_uses_browser_session_binding_and_interactive_deadline() {
             "agent",
             "tabs",
             "switch",
-            "0",
+            "9",
         ],
         &env,
     );
@@ -1792,5 +1792,31 @@ fn agent_back_forward_reload_and_get_count_send_expected_requests() {
     }
 
     server.join().unwrap();
+    std::fs::remove_dir_all(runtime).unwrap();
+}
+
+#[test]
+fn a_failed_binding_reports_the_tab_that_was_created() {
+    let (runtime, listener) = browser_runtime("bind-failure");
+    let state = runtime.join("state");
+    std::fs::write(&state, "not a directory").unwrap();
+    let server = std::thread::spawn(move || {
+        reply_to_browser_request(
+            &listener,
+            serde_json::json!({"tab": 0, "command": "new", "argument": ""}),
+            serde_json::json!({"id": 9, "title": "", "url": "about:blank", "loaded": true, "instance": "daemon-1"}),
+        );
+    });
+    let output = browser_cli(
+        &["--browser", "browser", "--session", "s", "tabs", "new"],
+        &[
+            ("XDG_RUNTIME_DIR", runtime.to_str().unwrap()),
+            ("XDG_STATE_HOME", state.to_str().unwrap()),
+        ],
+    );
+    server.join().unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("Tab 9 is open"), "{stderr}");
     std::fs::remove_dir_all(runtime).unwrap();
 }

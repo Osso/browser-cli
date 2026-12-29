@@ -118,7 +118,7 @@ browser-cli --json tabs new https://example.com
 browser-cli --session research open example.com
 browser-cli --session research open http://example.com
 browser-cli --tab 9 get url
-browser-cli --session research tabs switch 0
+browser-cli --session research tabs switch 9   # tab ID from `tabs list`
 browser-cli --session research --json get title
 browser-cli --tab 9 get text '#headline'
 browser-cli --tab 9 get count '.item'
@@ -298,7 +298,7 @@ browser-cli --browser chromium get count <selector>       # Count matching eleme
 browser-cli --browser chromium tabs list                  # List tabs with target IDs; * marks the selected tab
 browser-cli --browser chromium tabs new [url]             # Open a background tab; with --session it becomes the session tab
 browser-cli --browser chromium tabs close                 # Close the selected tab
-browser-cli --browser chromium tabs switch <index>        # Rebind --session to that tab (never activates it)
+browser-cli --browser chromium tabs switch <id>           # Rebind --session to that tab (never activates it)
 ```
 
 ### Screenshots

@@ -136,6 +136,40 @@ def check_controls(page):
     print("  found 6/6 labeled controls and 2/2 nested buttons")
 
 
+def check_observed_states(page):
+    page.open(
+        "states.html",
+        """<!doctype html><title>States</title>
+        <button id=root>Root</button>
+        <div contenteditable aria-label=Comment>Text</div>
+        <div contenteditable=false aria-label=Fixed>Text</div>
+        <input type=checkbox id=all aria-label=All>""",
+    )
+    assert [row["label"] for row in page.rows("--scope", "#root")] == ["Root"]
+    rows = page.rows()
+    control(rows, "textbox", "Comment")
+    assert "Fixed" not in {row["label"] for row in rows}, rows
+    assert control(rows, "checkbox", "All")["checked"] is False
+    page.eval("document.querySelector('#all').indeterminate = true")
+    changed = page.rows("--diff")
+    assert [row["checked"] for row in changed] == ["mixed"], changed
+
+    page.eval("document.body.append(document.createElement('button'))")
+    page.eval("document.body.lastChild.textContent = 'Added'")
+    # The ranking has no key here; the page is read before it.
+    page.run("find", "Added")
+    changed = page.rows("--diff")
+    assert [row["label"] for row in changed] == ["Added"], changed
+
+
+def check_attributes(page):
+    page.open("attributes.html", "<a id=empty href=''>A</a><a id=absent>B</a>")
+    for target, value in (("#empty", ""), ("#absent", None)):
+        output = page.call("--json", "get", "attr", target, "href")
+        assert json.loads(output) == value, (target, output)
+        assert page.call("get", "attr", target, "href") == "\n"
+
+
 def check_descriptions(page):
     name = "private-fields.html"
     page.open(name, daemon_controls.PAGES[name])
@@ -243,6 +277,8 @@ if __name__ == "__main__":
         page = Page(*fixture)
         for check in (
             check_controls,
+            check_observed_states,
+            check_attributes,
             check_descriptions,
             check_prepend,
             check_stale,

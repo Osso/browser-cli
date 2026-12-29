@@ -76,10 +76,15 @@
     ) {
       throw new Error("Target changed during focus");
     }
-    const value = action === "type" ? el.value + text : text;
+    const old = el.value;
+    const value = action === "type" ? old + text : text;
     el.value = value;
     if (el.value !== value) throw new Error("Control rejected value");
     el.dispatchEvent(new Event("input", { bubbles: true }));
+    // Another value is fine: a page can format its input.
+    if (value !== old && el.value === old) {
+      throw new Error("The page restored the old value");
+    }
     return true;
   }
 

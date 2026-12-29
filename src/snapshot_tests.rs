@@ -333,6 +333,8 @@ fn test_glob_match_wildcard() {
     assert!(glob_match("*card", "comiccard"));
     assert!(glob_match("*mic*", "comiccard"));
     assert!(glob_match("comic*card", "comiccard"));
+    assert!(glob_match("*panel", "panelpanel"));
+    assert!(!glob_match("panel*panel", "panel"));
     assert!(!glob_match("comic*", "navbarcomic"));
     assert!(!glob_match("*card", "cardnav"));
 }

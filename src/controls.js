@@ -34,13 +34,16 @@
       .split(" "),
   );
 
+  const editingHost =
+    '[contenteditable=""],[contenteditable=true i],[contenteditable=plaintext-only i]';
+
   function roleOf(el) {
     const explicit = el.getAttribute("role");
     if (interactive.has(explicit)) return explicit;
     if (el.localName === "a" && !el.hasAttribute("href")) return;
     if (el.localName === "input") return inputs[el.type] || "textbox";
     if (el.localName === "select" && el.multiple) return "listbox";
-    if (el.matches("[contenteditable=true]")) return "textbox";
+    if (el.matches(editingHost)) return "textbox";
     return native[el.localName];
   }
 
@@ -126,7 +129,8 @@
   }
 
   function* walk(root, parent = "") {
-    for (const el of root.querySelectorAll("*")) {
+    const own = root.nodeType === Node.ELEMENT_NODE ? [root] : [];
+    for (const el of [...own, ...root.querySelectorAll("*")]) {
       const role = roleOf(el);
       if (role && visible(el)) yield { el, role, parent };
       if (el.shadowRoot) {
@@ -167,7 +171,7 @@
       item.readonly = true;
     }
     if (el.matches("input[type=checkbox],input[type=radio]")) {
-      item.checked = el.checked;
+      item.checked = el.indeterminate ? "mixed" : el.checked;
     }
     if (el.localName === "select") {
       item.selected = [...el.selectedOptions].map((o) => clean(o.label)).join(
@@ -192,6 +196,8 @@
     return matches[0];
   }
 
+  const rowsIn = (root) => [...walk(root)].map(describe);
+
   function snapshot(scope, diff) {
     const root = scopeRoot(scope);
     if (diff && last?.root !== root) {
@@ -199,7 +205,7 @@
         "Snapshot diff requires a baseline in this document and scope",
       );
     }
-    const rows = [...walk(root)].map(describe);
+    const rows = rowsIn(root);
     const current = new Map(rows.map((row) => [row.ref, row]));
     const previous = last?.rows;
     last = { root, rows: current };
@@ -261,6 +267,8 @@
   return globalThis[key] = {
     select,
     snapshot,
+    // For `find`: does not replace the baseline of the next snapshot diff.
+    rows: () => rowsIn(document),
     bounds,
     visible,
     reference,

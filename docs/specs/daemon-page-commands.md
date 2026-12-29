@@ -22,6 +22,7 @@ Not tested: every key and modifier pair, compressed or chunked downloads that en
 
 - [x] `get value`, `get attr` and `get html` need exactly one match. They fail for a missing, ambiguous or stale target; hidden elements are allowed. `get html` returns innerHTML.
 - [x] `get attr` prints an empty line for an absent attribute; `--json` prints `null`, so it differs from an empty string.
+- [x] Chromium `--json get attr` prints the same JSON string or `null`.
 - [x] Field reads do not return passwords: `get value`, and `get attr` for `value`, fail with `denied` on a password input, and `get html` omits its value attribute. This prevents accidental reads; it is not a security boundary. `eval` can read a password field: the CLI offers it on `--browser browser`, and both daemons accept it when signed.
 - [x] `fill` sets a range slider and fires input and change events. If the slider cannot hold exactly that value, it fails and changes nothing.
 

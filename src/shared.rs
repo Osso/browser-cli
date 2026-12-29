@@ -426,9 +426,7 @@ async fn run_tabs_command(
             )
             .await
         }
-        TabsCommand::Switch { index } => {
-            switch_browser_session(backend, selection.session, index).await
-        }
+        TabsCommand::Switch { id } => switch_browser_session(backend, selection.session, &id).await,
         TabsCommand::Close => run_page_command(backend, Command::Close, selection, json).await,
     }
 }
@@ -573,7 +571,7 @@ fn parse_binding(bound: &str) -> Option<(u64, &str)> {
 async fn switch_browser_session(
     backend: SharedBackend,
     session: Option<String>,
-    index: usize,
+    id: &str,
 ) -> Result<()> {
     let session = session.with_context(|| {
         format!(
@@ -581,7 +579,7 @@ async fn switch_browser_session(
             backend.flag_name()
         )
     })?;
-    switch_session(backend, &session, index).await
+    switch_session(backend, &session, id).await
 }
 
 async fn read_runtime(
@@ -817,16 +815,29 @@ async fn new_tab(
     Ok(())
 }
 
-async fn switch_session(backend: SharedBackend, session: &str, index: usize) -> Result<()> {
+async fn switch_session(backend: SharedBackend, session: &str, id: &str) -> Result<()> {
     let tabs = request_tabs(backend).await?;
-    let tab = tabs.get(index).context("Tab index out of range")?;
+    let tab = tabs
+        .iter()
+        .find(|tab| tab.id.to_string() == id)
+        .with_context(|| format!("No tab has ID {id}; `tabs list` shows the IDs"))?;
     bind_session(backend, session, tab)?;
-    println!("✓ Session now uses tab {index}: {} [{}]", tab.title, tab.id);
+    println!(
+        "✓ Session now uses tab [{}] {} - {}",
+        tab.id, tab.title, tab.url
+    );
     Ok(())
 }
 
 fn bind_session(backend: SharedBackend, session: &str, tab: &BrowserTab) -> Result<()> {
-    session_store(backend)?.bind(session, &format!("{}:{}", tab.id, tab.instance))
+    session_store(backend)
+        .and_then(|store| store.bind(session, &format!("{}:{}", tab.id, tab.instance)))
+        .with_context(|| {
+            format!(
+                "Tab {0} is open, but session {session} is not bound to it; use --tab {0}",
+                tab.id
+            )
+        })
 }
 
 async fn resolve_tab(
@@ -841,9 +852,9 @@ async fn resolve_tab(
             None,
         )),
         (None, Some(key)) => {
-            let binding = session_store(backend)?
-                .bound_target(&key)?
-                .context("Browser session has no tab; run `tabs switch <index>` first")?;
+            let binding = session_store(backend)?.bound_target(&key)?.context(
+                "Browser session has no tab; run `open <url>` or `tabs switch <id>` first",
+            )?;
             let (id, instance) = binding
                 .split_once(':')
                 .context("Invalid browser session binding")?;

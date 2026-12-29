@@ -179,7 +179,7 @@ pub async fn cmd_get(config: &BrowserConfig, what: &crate::GetCommand, json: boo
             eval_selector_field(ws, selector, "value").await?;
         }
         crate::GetCommand::Attr { selector, name } => {
-            eval_selector_attr(ws, selector, name).await?;
+            eval_selector_attr(ws, selector, name, json).await?;
         }
         crate::GetCommand::Count { selector } => {
             eval_selector_count(ws, selector).await?;
@@ -197,13 +197,19 @@ async fn eval_selector_field(ws_url: &str, selector: &str, field: &str) -> Resul
     eval_and_print_str(ws_url, &script).await
 }
 
-async fn eval_selector_attr(ws_url: &str, selector: &str, name: &str) -> Result<()> {
+async fn eval_selector_attr(ws_url: &str, selector: &str, name: &str, json: bool) -> Result<()> {
     let script = format!(
-        "document.querySelector({})?.getAttribute({}) || ''",
+        "document.querySelector({})?.getAttribute({}) ?? null",
         serde_json::to_string(selector)?,
         serde_json::to_string(name)?
     );
-    eval_and_print_str(ws_url, &script).await
+    let value = CdpConnection::connect(ws_url).await?.eval(&script).await?;
+    if json {
+        println!("{value}");
+    } else {
+        println!("{}", value.as_str().unwrap_or_default());
+    }
+    Ok(())
 }
 
 async fn eval_selector_count(ws_url: &str, selector: &str) -> Result<()> {
@@ -256,7 +262,7 @@ pub async fn cmd_tabs(
         crate::TabsCommand::List => print_tab_list(config, json).await,
         crate::TabsCommand::New { url } => create_tab(config, url.as_deref()).await,
         crate::TabsCommand::Close => close_tab(config).await,
-        crate::TabsCommand::Switch { index } => bind_session_tab(config, *index).await,
+        crate::TabsCommand::Switch { id } => bind_session_tab(config, id).await,
     }
 }
 
@@ -292,17 +298,13 @@ pub fn format_tab_list(
     }
     let lines = targets
         .iter()
-        .enumerate()
-        .map(|(index, target)| {
+        .map(|target| {
             let mark = if selected == Some(target.id.as_str()) {
                 "*"
             } else {
                 " "
             };
-            format!(
-                "{mark}{index}: [{}] {} - {}",
-                target.id, target.title, target.url
-            )
+            format!("{mark} [{}] {} - {}", target.id, target.title, target.url)
         })
         .collect::<Vec<_>>();
     Ok(lines.join("\n") + if lines.is_empty() { "" } else { "\n" })
@@ -341,7 +343,7 @@ async fn close_tab(config: &BrowserConfig) -> Result<()> {
     Ok(())
 }
 
-async fn bind_session_tab(config: &BrowserConfig, idx: usize) -> Result<()> {
+async fn bind_session_tab(config: &BrowserConfig, id: &str) -> Result<()> {
     let session = match &config.tab {
         Some(TabSelector::Session(session)) => session,
         Some(TabSelector::Tab(_)) => {
@@ -350,11 +352,14 @@ async fn bind_session_tab(config: &BrowserConfig, idx: usize) -> Result<()> {
         None => bail!(MISSING_SELECTOR),
     };
     let targets = cdp::get_targets(config.port).await?;
-    let target = targets.get(idx).context("Tab index out of range")?;
+    let target = targets
+        .iter()
+        .find(|target| target.id == id)
+        .with_context(|| format!("No tab has ID {id}; `tabs list` shows the IDs"))?;
     SessionStore::default_location()?.bind(session, &target.id)?;
     println!(
-        "✓ Session now uses tab {}: {} [{}]",
-        idx, target.title, target.id
+        "✓ Session now uses tab [{}] {} - {}",
+        target.id, target.title, target.url
     );
     Ok(())
 }

@@ -364,8 +364,8 @@ pub enum TabsCommand {
     New { url: Option<String> },
     /// Close the selected tab
     Close,
-    /// Bind the --session to the tab at this `tabs list` index (does not activate it)
-    Switch { index: usize },
+    /// Bind the --session to the tab with this ID from `tabs list` (does not activate it)
+    Switch { id: String },
 }
 
 fn scope_config_path(broker_args: &BrokerArgs) -> Result<PathBuf> {
@@ -567,7 +567,7 @@ async fn run_chromium_page_command(
         Command::Snapshot(args) => commands::cmd_snapshot(browser, args.into()).await,
         Command::Find { query } => {
             let mut cdp = cdp::connect_selected(browser).await?;
-            let rows = controls::snapshot(&mut cdp, None, false).await?;
+            let rows = controls::rows(&mut cdp).await?;
             controls::find(&query, rows, json).await
         }
         Command::Runtime { action } => runtime::cmd_runtime(browser, &action, json).await,

@@ -142,6 +142,16 @@ def exercise(command, env, root):
         ["locked", "input", "ready"],
     ]
     print("passed: delayed click and fill, no replay")
+    evaluate(
+        "document.querySelector('#name').oninput=function(){this.value='Sample'};true"
+    )
+    call("fill", "#name", "Other", error="restored the old value")
+    evaluate(
+        "document.querySelector('#name').oninput=function(){this.value=this.value.toUpperCase()};true"
+    )
+    call("fill", "#name", "Other")
+    assert evaluate("document.querySelector('#name').value") == "OTHER"
+    print("passed: restored value fails, formatted value succeeds")
 
 
 @contextmanager

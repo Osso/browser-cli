@@ -439,6 +439,9 @@ pub(crate) fn glob_match(pattern: &str, text: &str) -> bool {
         if part.is_empty() {
             continue;
         }
+        if i > 0 && i == parts.len() - 1 {
+            return text[pos..].ends_with(part);
+        }
         if let Some(idx) = text[pos..].find(part) {
             if i == 0 && idx != 0 {
                 return false;
@@ -448,7 +451,7 @@ pub(crate) fn glob_match(pattern: &str, text: &str) -> bool {
             return false;
         }
     }
-    parts.last().is_some_and(|p| p.is_empty()) || pos == text.len()
+    true
 }
 
 /// Walk tree looking for nodes matching filter, output each match as a root subtree

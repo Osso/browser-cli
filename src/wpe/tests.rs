@@ -51,7 +51,7 @@ async fn read_json_request(stream: &mut TcpStream) -> CapturedRequest {
 async fn write_json_response(stream: &mut TcpStream, body: &Value) {
     let status = match body.pointer("/value/error").and_then(Value::as_str) {
         Some("invalid selector") => "400 Bad Request",
-        Some("stale element reference") => "404 Not Found",
+        Some("stale element reference" | "invalid session id") => "404 Not Found",
         Some(error) => panic!("no fixture status for {error}"),
         None => "200 OK",
     };
@@ -206,6 +206,39 @@ async fn handle_from_another_session_is_rejected_without_switching() {
         .unwrap_err();
     assert!(error.to_string().contains("not in this named session"));
     assert_eq!(server.await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn an_ended_session_is_replaced_by_open_and_forgotten_by_other_commands() {
+    let store = std::env::temp_dir().join(format!("browser-cli-wpe-ended-{}", std::process::id()));
+    for create in [true, false] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::fs::write(&store, json!({"port":port,"session_id":"old"}).to_string()).unwrap();
+        let mut replies = vec![(
+            "/session/old/window/handles",
+            json!({"value":{"error":"invalid session id","message":"gone"}}),
+        )];
+        if create {
+            replies.extend([
+                ("/session", json!({"value":{"sessionId":"new"}})),
+                ("/session/new/window/handles", json!({"value":["a"]})),
+                ("/session/new/window", json!({"value":null})),
+            ]);
+        }
+        let server = tokio::spawn(response(listener, replies));
+        let result = connect_stored(&store, port, "s", Path::new("/wpe"), None, create).await;
+        server.await.unwrap();
+        if create {
+            assert_eq!(result.unwrap().session_id, "new");
+            let record = std::fs::read_to_string(&store).unwrap();
+            assert_eq!(validate_session_record(&record, port, "s").unwrap(), "new");
+        } else {
+            let error = result.err().unwrap().to_string();
+            assert!(error.contains("has ended; run 'open <url>'"), "{error}");
+            assert!(!store.exists());
+        }
+    }
 }
 
 #[test]

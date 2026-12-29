@@ -16,6 +16,7 @@
 ### Chromium CDP
 
 - [x] Collect events over a CDP connection to the selected tab during `--wait-ms`, with a reload only when requested. This is not a query for a daemon's stored current-document events. Preserve existing CDP event fields and output.
+- [x] A CDP connection that ends before `--wait-ms` is an error, not an empty or partial result.
 
 ## How it works
 

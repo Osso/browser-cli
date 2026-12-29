@@ -48,6 +48,11 @@ pub async fn snapshot(
     Ok(serde_json::from_value(result)?)
 }
 
+pub async fn rows(cdp: &mut CdpConnection) -> Result<Vec<Value>> {
+    let result = evaluate(cdp, "controls.rows()", true).await?;
+    Ok(serde_json::from_value(result)?)
+}
+
 fn candidate(row: &Value) -> Result<Value> {
     ensure!(
         row["ref"]

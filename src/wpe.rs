@@ -393,18 +393,45 @@ async fn create_session(base: &str, binary: &Path) -> Result<String> {
 
 async fn connect(port: u16, session: &str, tab: Option<&str>, create: bool) -> Result<Driver> {
     let binary = wpe_binary()?;
-    let base = format!("http://127.0.0.1:{port}");
     let store = session_store_path(session)?;
-    let session_id =
-        load_or_create_session_id(&store, port, session, &base, &binary, create).await?;
-    let client = reqwest::Client::new();
-    let driver = Driver {
-        client,
+    connect_stored(&store, port, session, &binary, tab, create).await
+}
+
+async fn connect_stored(
+    store: &Path,
+    port: u16,
+    session: &str,
+    binary: &Path,
+    tab: Option<&str>,
+    create: bool,
+) -> Result<Driver> {
+    let base = format!("http://127.0.0.1:{port}");
+    let session_id = load_or_create_session_id(store, port, session, &base, binary, create).await?;
+    let mut driver = Driver {
+        client: reqwest::Client::new(),
         base,
         session_id,
     };
-    driver.selected_window(tab).await?;
+    match driver.selected_window(tab).await {
+        Err(error) if is_ended_session(&error) => {
+            std::fs::remove_file(store)?;
+            if !create {
+                bail!("WPE session '{session}' has ended; run 'open <url>' to start it again");
+            }
+            driver.session_id = create_and_store_session(store, port, &driver.base, binary).await?;
+            driver.selected_window(tab).await?;
+        }
+        result => {
+            result?;
+        }
+    }
     Ok(driver)
+}
+
+fn is_ended_session(error: &anyhow::Error) -> bool {
+    error
+        .to_string()
+        .starts_with("WPE WebDriver invalid session id:")
 }
 
 async fn load_or_create_session_id(

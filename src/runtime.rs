@@ -93,9 +93,10 @@ async fn collect_runtime_events(
     let mut events = Vec::new();
     while Instant::now() < deadline {
         let remaining = deadline.saturating_duration_since(Instant::now());
-        let Some(message) = timeout(remaining, cdp.recv()).await.unwrap_or(Ok(None))? else {
+        let Ok(message) = timeout(remaining, cdp.recv()).await else {
             break;
         };
+        let message = message?.context("Chromium disconnected during runtime capture")?;
         if let Some(event) = format_runtime_event(kind, &message) {
             events.push(event);
         }
