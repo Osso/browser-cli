@@ -138,7 +138,7 @@ def check_scope(page, second):
     page.text("#scope-result", "Clicked: Save")
     # Without a proxy key the ranking fails, after the page was read.
     search = page.run("find", "Save")
-    require("proxy.key" in search.stderr, search)
+    require("proxy key" in search.stderr, search)
     changed = page.array(*diff)
     require(len(changed) == 1, changed)
     row = changed[0]
