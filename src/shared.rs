@@ -1089,7 +1089,7 @@ fn enpass_failure(reason: &str) -> Option<&'static str> {
         }
         "denied: busy" => "denied: Enpass waits for another approval. Try again after it",
         "denied: unverified_caller" => {
-            "denied: Enpass accepts only the browser-cli that is installed in ~/.cargo/bin"
+            "denied: Enpass accepts only the browser-cli that is installed in /usr/local/bin"
         }
         "denied: request_spent" => "denied: Enpass already used this request. Try again",
         "denied: disconnected" => "denied: the connection to Enpass closed. Try again",
