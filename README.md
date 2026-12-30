@@ -6,7 +6,7 @@ See the [agent automation roadmap](docs/specs/agent-automation.md) for planned c
 
 ## Installation
 
-`./deploy.sh` builds the locked release and verifies the installed hash. It installs to `~/.cargo/bin` on aso. On agent-server run it with `BROWSER_CLI_INSTALL_DIR=/home/osso/.local/bin` to update the executable already on the service path.
+`./deploy.sh` builds the locked release and verifies the installed hash. It installs to `/usr/local/bin`. Before moving an existing installation, update external callers and form-broker consumer registrations that still use the old path.
 
 ### From releases
 
@@ -88,12 +88,12 @@ The named session is an independent persistent WebDriver session. A WPE session 
 Use `scripts/` from the `Osso/browser` revision that matches the installed build. Keep `src/browser/style.rs` from that revision in the same source tree. Do not use the obsolete Syncthing browser checkout on aso. On aso, this synthetic probe runs two disposable full-browser seats on the same loopback origin. It checks image completion and natural dimensions, writes a storage marker on the first seat only and verifies absence on the second:
 
 ```text
-/usr/bin/python -B tests/private_seat.py --dimensions --browser browser --scripts /path/to/matching/browser/scripts --binary /home/osso/.cargo/bin/browser-cli --app /home/osso/.local/libexec/browser/bin/browser
+/usr/bin/python -B tests/private_seat.py --dimensions --browser browser --scripts /path/to/matching/browser/scripts --binary /usr/local/bin/browser-cli --app /home/osso/.local/libexec/browser/bin/browser
 ```
 
 Each seat pins a dummy Pi key in its own profile, and the CLI signs with a stand-in `pi` (`tests/dummy_signer.py`); the real Pi key is never used. The seat test interpreter needs `cryptography`; agent-server's system Python lacks it, so use a venv with `--system-site-packages` plus `cryptography` there. `tests/daemon_signing_seat.py --browser browser|agent` (same `--scripts`, `--binary` and `--app`) checks [signed operations](#signed-daemon-operations) and attach by path.
 
-Use `--diagnostics-only` for HTTP, network, TLS and viewport image checks in disposable tabs. It also checks the initial console and exceptions if the daemon advertises both queries. The TLS fixture requires OpenSSL. Omit both flags for the private daemon acceptance suite. The screenshot tests use ImageMagick to check pixels. Add `--find-config /home/osso/.config` only to opt in to a live proxy search on the synthetic checkout page. On agent-server use `--browser agent`, `--scripts /path/to/matching/browser/scripts`, `--binary /home/osso/.local/bin/browser-cli` and `--app /home/osso/.local/libexec/browser-agent/bin/browser`. The image probe requires `eval`, which is not available through `--browser agent`.
+Use `--diagnostics-only` for HTTP, network, TLS and viewport image checks in disposable tabs. It also checks the initial console and exceptions if the daemon advertises both queries. The TLS fixture requires OpenSSL. Omit both flags for the private daemon acceptance suite. The screenshot tests use ImageMagick to check pixels. On agent-server use `--browser agent`, `--scripts /path/to/matching/browser/scripts`, `--binary /home/osso/.local/bin/browser-cli` and `--app /home/osso/.local/libexec/browser-agent/bin/browser`. The image probe requires `eval`, which is not available through `--browser agent`.
 
 ## Backend capabilities
 
@@ -232,7 +232,7 @@ Deploy this revision with:
 ./deploy.sh
 ```
 
-The script builds the release binary, installs it at `$HOME/.cargo/bin/browser-cli`, and verifies the installed hash matches the build artifact.
+The script builds the release binary, installs it at `/usr/local/bin/browser-cli`, and verifies the installed hash matches the build artifact.
 
 ## Verification
 
@@ -327,7 +327,7 @@ Use `select '#country' it-IT` for an exact option value, `check '#notify'` or `u
 
 ### Semantic search
 
-`browser-cli --session research find "Shipping address"` ranks controls without clicking. It requires a reference-capable snapshot and a CLIProxyAPI client key in `$XDG_CONFIG_HOME/browser-cli/proxy.key` (default `~/.config/browser-cli/proxy.key`). The [search client](docs/specs/semantic-find.md) sends the query and control descriptions, including row context, to `proxy/explore`. An external model may receive this text; it is not sanitized free text. Chromium and both verified daemons exclude nested field contents when deriving labels and row context, but descriptions can still contain private data. Selection state stays in local rows and can appear in results; it is not a separate proxy-bound field. Use only on pages whose descriptions may be shared. The CLI validates the returned positions and prints matching local rows. `--json` returns an array.
+`browser-cli --session research find "Shipping address"` ranks controls without clicking. It requires a reference-capable snapshot and a CLIProxyAPI client key in secrets-broker (`cli/browser-cli`). The [search client](docs/specs/semantic-find.md) sends the query and control descriptions, including row context, to `proxy/explore`. An external model may receive this text; it is not sanitized free text. Chromium and both verified daemons exclude nested field contents when deriving labels and row context, but descriptions can still contain private data. Selection state stays in local rows and can appear in results; it is not a separate proxy-bound field. Use only on pages whose descriptions may be shared. The CLI validates the returned positions and prints matching local rows. `--json` returns an array.
 
 ### Wait
 

@@ -1,12 +1,12 @@
 use std::{
     collections::{HashSet, hash_map::RandomState},
     hash::BuildHasher,
-    path::{Path, PathBuf},
     time::Duration,
 };
 
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Result, anyhow, bail, ensure};
 use reqwest::{Client, Response, StatusCode, header, redirect};
+use secrets_broker_client::cli::CliSecret;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
@@ -31,30 +31,21 @@ pub(crate) async fn rank(query: &str, candidates: &[Value]) -> Result<Vec<usize>
 }
 
 async fn read_proxy_authorization() -> Result<header::HeaderValue> {
-    let config_home = std::env::var_os("XDG_CONFIG_HOME");
-    let home = std::env::var_os("HOME");
-    let path = proxy_key_path(
-        config_home.as_deref().map(Path::new),
-        home.as_deref().map(Path::new),
-    )?;
-    let key = tokio::fs::read_to_string(&path)
-        .await
-        .with_context(|| format!("read semantic find proxy key from {}", path.display()))?;
-    bearer_header(key.trim())
+    tokio::task::spawn_blocking(|| {
+        let key = match CliSecret::new("browser-cli").read() {
+            Ok(key) => key,
+            Err(error) if error.is_not_stored() => {
+                bail!("Store the semantic find proxy key in secrets-broker (cli/browser-cli)")
+            }
+            Err(error) => return Err(error.into()),
+        };
+        parse(&key)
+    })
+    .await?
 }
 
-fn proxy_key_path(config_home: Option<&Path>, home: Option<&Path>) -> Result<PathBuf> {
-    let config_home = match config_home.filter(|path| path.is_absolute()) {
-        Some(path) => path.to_owned(),
-        None => home
-            .filter(|path| path.is_absolute())
-            .context("cannot resolve semantic find proxy key: HOME must be an absolute path")?
-            .join(".config"),
-    };
-    Ok(config_home.join("browser-cli/proxy.key"))
-}
-
-fn bearer_header(key: &str) -> Result<header::HeaderValue> {
+fn parse(text: &str) -> Result<header::HeaderValue> {
+    let key = text.trim();
     ensure!(
         !key.is_empty() && key.bytes().all(|byte| byte.is_ascii_graphic()),
         "semantic find proxy key must be a nonempty bearer token"
@@ -307,7 +298,7 @@ mod tests {
     }
 
     async fn rank_fixture(endpoint: &str) -> Result<Vec<usize>> {
-        let authorization = bearer_header(SYNTHETIC_KEY).unwrap();
+        let authorization = parse(SYNTHETIC_KEY).unwrap();
         let candidates = [
             json!({"label": "Billing address"}),
             json!({"label": "Ship to"}),
@@ -418,20 +409,10 @@ mod tests {
     }
 
     #[test]
-    fn resolves_only_the_standard_config_path() {
-        let home = Some(Path::new("/synthetic-home"));
-        let xdg = Some(Path::new("/synthetic-config"));
-        assert_eq!(
-            proxy_key_path(xdg, None).unwrap(),
-            Path::new("/synthetic-config/browser-cli/proxy.key")
-        );
-        for xdg in [None, Some(Path::new("")), Some(Path::new("relative"))] {
-            assert_eq!(
-                proxy_key_path(xdg, home).unwrap(),
-                Path::new("/synthetic-home/.config/browser-cli/proxy.key")
-            );
-        }
-        assert!(proxy_key_path(None, None).is_err());
-        assert!(bearer_header("synthetic\nkey").is_err());
+    fn parses_proxy_key_as_sensitive_bearer_header() {
+        let header = parse(" sample-key\n").unwrap();
+        assert_eq!(header, "Bearer sample-key");
+        assert!(header.is_sensitive());
+        assert!(parse("synthetic\nkey").is_err());
     }
 }

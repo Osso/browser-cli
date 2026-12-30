@@ -1,7 +1,7 @@
 """Run from a private headless Browser Seat, with its environment intact.
 
     python3 -B tests/daemon_page.py --browser agent \
-        --binary "$HOME/.cargo/bin/browser-cli" \
+        --binary "/usr/local/bin/browser-cli" \
         --xdg-runtime-dir "$XDG_RUNTIME_DIR" --xdg-state-home "$XDG_STATE_HOME"
 
 Use --browser browser for the full browser daemon. The caller starts and stops
@@ -374,24 +374,20 @@ class Page:
         self.open_attempted = False
         self.calls = 0
 
-    def run(self, *args, config_home=None):
+    def run(self, *args):
         owned_path(self.socket.parent, stat.S_IFDIR, 0o022)
         require(
             owned_path(self.socket, stat.S_IFSOCK) == self.socket_id,
             "Seat socket changed",
         )
         self.calls += 1
-        env = self.env
-        if config_home is not None:
-            require(args == ("--json", "find", "Shipping address"), args)
-            env = {**env, "XDG_CONFIG_HOME": str(config_home)}
         return subprocess.run(
             [*self.command, *args],
             check=False,
-            env=env,
+            env=self.env,
             capture_output=True,
             encoding="utf-8",
-            timeout=20 if config_home else 15,
+            timeout=15,
         )
 
     def call(self, *args):
@@ -834,14 +830,6 @@ def exercise(binary, backend, env, socket, failures, args, sessions):
                 primary,
                 second,
             )
-            if args.find_config:
-                record_case(
-                    failures,
-                    "synthetic semantic find",
-                    daemon_controls.check_find,
-                    primary,
-                    args.find_config,
-                )
             record_case(failures, "native actions", check_native, primary)
             record_case(failures, "screenshots", check_screenshots, primary)
             for name, check in (*daemon_results.CASES, *pointer_cases.CASES):
@@ -860,7 +848,6 @@ def main():
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--browser", choices=tuple(SOCKETS), required=True)
     parser.add_argument("--diagnostics-only", action="store_true")
-    parser.add_argument("--find-config", type=Path)
     parser.add_argument("--xdg-runtime-dir", type=Path, required=True)
     parser.add_argument("--xdg-state-home", type=Path, required=True)
     parser.add_argument(

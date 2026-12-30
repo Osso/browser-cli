@@ -178,11 +178,6 @@ def main():
         "--app", required=True, type=Path, help="Installed browser build"
     )
     parser.add_argument(
-        "--find-config",
-        type=Path,
-        help="Opt in to the synthetic proxy test using this absolute XDG config directory",
-    )
-    parser.add_argument(
         "--diagnostics-only",
         action="store_true",
         help="Test daemon network failures in two disposable tabs",
@@ -209,7 +204,6 @@ def main():
                 "-B",
                 runner,
                 *(["--diagnostics-only"] if args.diagnostics_only else []),
-                *(["--find-config", args.find_config] if args.find_config else []),
                 "--binary",
                 args.binary,
                 "--browser",

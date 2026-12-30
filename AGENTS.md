@@ -69,7 +69,7 @@ Key CDP methods used:
 
 ## Secrets Broker integration
 
-- Socket/protocol transport belongs to published `secrets-broker-client` v0.3.0, pinned by exact git revision `9439cfa62098a6213daa466f69449bc8a99805fc`.
+- Socket/protocol transport belongs to the local `system/secrets-broker-client` crate.
 - `broker.rs` retains exact-host scope mapping and delegates transport to the shared client; `main.rs` retains CDP active-target discovery and passes only scope plus target ID.
 - `broker-unlock --scope SCOPE` requests optional human approval through authd. `--current-origin` resolves the active tab's exact HTTPS hostname through `$XDG_CONFIG_HOME/browser-cli/credential-scopes.json` or `~/.config/browser-cli/credential-scopes.json`.
 - The mapping file is a mode-`0600`, current-user-owned regular JSON file from lowercase exact hostname to broker scope. Never add credentials, wildcards, suffix matching, symlinks, or permissive modes.
@@ -81,7 +81,7 @@ Key CDP methods used:
 
 ## Deployment
 
-`./deploy.sh` builds the release binary, installs `$HOME/.cargo/bin/browser-cli`, and verifies the installed hash matches the build artifact. On agent-server, set `BROWSER_CLI_INSTALL_DIR=/home/osso/.local/bin`.
+`./deploy.sh` builds the release binary, installs `/usr/local/bin/browser-cli`, and verifies the installed hash matches the build artifact.
 
 ## Adding a new command
 

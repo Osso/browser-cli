@@ -1,7 +1,6 @@
 """Synthetic control cases for daemon_page's private-seat fixture."""
 
 import json
-import os
 import re
 
 BASELINE_BYTES = 24_394
@@ -165,26 +164,3 @@ def check_private_descriptions(rows):
     require(PRIVATE_ROW in edit.get("context", ""), edit)
     select = controls[("combobox", "Delivery method")]
     require(select.get("selected") == SELECTED_LABEL, select)
-
-
-def check_find(page, config_home):
-    """Rank only the synthetic checkout, with an explicit opt-in config path."""
-    if not config_home or not os.path.isabs(config_home):
-        raise ValueError("Semantic find requires an explicit absolute config home")
-    page.open("shipping.html")
-    before = page.array(*SNAPSHOT)
-    candidates = {(row["role"], row["label"]): row for row in before}
-    delivery = ("textbox", "Delivery destination")
-    expected = {delivery, ("textbox", "Invoice number"), ("button", "Place order")}
-    require(len(before) == 3 and candidates.keys() == expected, before)
-    control_ref(candidates[delivery])
-
-    result = page.run("--json", "find", "Shipping address", config_home=config_home)
-    require(result.returncode == 0, result.stderr)
-    matches = json.loads(result.stdout)
-    require(
-        isinstance(matches, list) and matches and matches[0] == candidates[delivery],
-        matches,
-    )
-    require(all(row in before for row in matches), matches)
-    page.text("#find-result", "Actions: none")

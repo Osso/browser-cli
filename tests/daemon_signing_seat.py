@@ -4,7 +4,7 @@ Checks each Browser verifier rule with real page effects: a rejected operation
 leaves the page unchanged. Attach reads files by path; no portal, no form submit.
   /usr/bin/python -B tests/daemon_signing_seat.py --browser browser \
       --scripts target/browser-fixtures/scripts \
-      --binary /home/osso/.cargo/bin/browser-cli --app /home/osso/.local/libexec/browser/bin/browser
+      --binary /usr/local/bin/browser-cli --app /home/osso/.local/libexec/browser/bin/browser
 """
 
 import argparse

@@ -213,7 +213,7 @@ enum Command {
     },
     /// Wait for one condition or delay (WPE: selector or milliseconds only)
     Wait(wait::WaitArgs),
-    /// Rank matching controls by meaning through proxy/explore without clicking
+    /// Rank matching controls through proxy/explore (key in secrets-broker)
     Find {
         #[arg(value_parser=clap::builder::NonEmptyStringValueParser::new())]
         query: String,

@@ -14,7 +14,7 @@ Semantic find ranks already minimized candidate rows for [P1 agent automation](a
 ### Proxy and credentials
 
 - [x] Use only `http://192.168.2.149:8317/v1/chat/completions` with the model ID `explore` (`proxy/explore`). CLIProxyAPI owns model routing and fallback. Do not follow redirects, use an ambient HTTP proxy, or call model providers directly.
-- [x] Read the bearer key only from the user-provisioned `$XDG_CONFIG_HOME/browser-cli/proxy.key`, or `~/.config/browser-cli/proxy.key` when `XDG_CONFIG_HOME` is unset, empty or relative. Do not read Pi credentials. Do not report key contents or raw responses in errors.
+- [x] Read the bearer key only from secrets-broker (`cli/browser-cli`). Do not read Pi credentials. Do not report key contents or raw responses in errors.
 - [x] Bound the HTTP operation to 12 seconds. Retry connection failures and HTTP 429, 502, 503 and 504 at most twice with exponential backoff and jitter. Honor a delay in seconds from `Retry-After`; do not retry if the delay exceeds the budget or the header is not in seconds. Do not retry permanent errors, incomplete results or requests that time out after connection.
 
 ## How it works
