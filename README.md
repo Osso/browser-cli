@@ -8,22 +8,7 @@ See the [agent automation roadmap](docs/specs/agent-automation.md) for planned c
 
 `./deploy.sh` builds the locked release and verifies the installed hash. It installs to `/usr/local/bin`. Before moving an existing installation, update external callers and form-broker consumer registrations that still use the old path.
 
-### From releases
-
-Download the latest binary from [releases](https://github.com/Osso/browser-cli/releases):
-
-```bash
-# Linux amd64
-curl -L https://github.com/Osso/browser-cli/releases/latest/download/browser-cli-linux-amd64 -o browser-cli
-chmod +x browser-cli
-sudo mv browser-cli /usr/local/bin/
-```
-
-### From source
-
-```bash
-cargo install --git https://github.com/Osso/browser-cli
-```
+Build from the shared Projects tree, which contains `system/secrets-broker-client` alongside `cli`. Standalone release builds need that same client checkout; older release binaries still use the previous proxy key location.
 
 ## Chromium prerequisites (`--browser chromium` only)
 
