@@ -32,7 +32,7 @@ Semantic find ranks already minimized candidate rows for [P1 agent automation](a
 
 ## Known gaps (current cycle)
 
-- [x] Verify the installed CLI on both daemon builds. `tests/chromium_find.py` and `tests/daemon_controls.py` (`check_find`) exercise the live proxy with a synthetic private fixture and check the returned reference and absence of page actions.
+- [x] Verify the installed CLI on both daemon builds. The live checks below predate the broker migration. Automated tests now use an isolated synthetic proxy and do not call secrets-broker.
 
 VERIFIED on 2026-12-15 with Browser `6f999cf` (aso desktop SHA-256 prefix `aeeb094e`, agent-server Agent `a7e6e90a`) and installed CLI `19f900a`, then by an independent verifier. On both hosts `find "Shipping address"` ranked the synthetic Delivery destination row first, every match was an unchanged snapshot row and the page recorded no focus, click, input or change event. On both hosts labels and row context excluded the synthetic note, draft and selected option, kept the row identity and reported the selection only in `selected`. The fixture does not capture the proxy request; the request fields are asserted by the unit tests in `src/find.rs` and `src/controls.rs`.
 
