@@ -6,7 +6,7 @@
 
 ### Transport and secret boundary
 
-- [x] Use published `secrets-broker-client` v0.3.0 pinned by exact git revision `9439cfa62098a6213daa466f69449bc8a99805fc` for socket and protocol transport.
+- [x] Use the local `system/secrets-broker-client` crate for socket and protocol transport.
 - [x] Send only the requested broker scope and CDP target ID for browser fill; never send credential field values.
 - [x] Return filled-count metadata rather than credential values.
 - [x] Rely on the broker to verify the exact registered browser origin before filling.

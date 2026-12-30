@@ -198,7 +198,7 @@ browser-cli --browser agent --session research dialog answer 5f0c2a4e-8b1d-4c3a-
 
 ## Secrets Broker integration
 
-`browser-cli` uses published `secrets-broker-client` v0.3.0, pinned to exact git revision `9439cfa62098a6213daa466f69449bc8a99805fc`, for socket framing and protocol transport. It never opens the credential store or accepts credential values as arguments. The broker service listens on `/run/secrets-broker/broker.sock` by default.
+`browser-cli` uses the local `system/secrets-broker-client` crate, for socket framing and protocol transport. It never opens the credential store or accepts credential values as arguments. The broker service listens on `/run/secrets-broker/broker.sock` by default.
 
 ```bash
 browser-cli --browser chromium broker-unlock --scope browser:citi
