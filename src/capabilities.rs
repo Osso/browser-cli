@@ -107,6 +107,7 @@ const DAEMON_COMMANDS: &[(&str, &[&str])] = &[
     ("runtime_exceptions", &["runtime exceptions"]),
     ("failed_requests", &["failed-requests"]),
     ("enpass_fill", &["enpass-fill"]),
+    ("enpass_second_step", &["enpass-second-step"]),
     ("dialog", &["dialog", "dialog show"]),
     (
         "dialog_reply",

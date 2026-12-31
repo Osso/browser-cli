@@ -746,8 +746,18 @@ fn enpass_call(
     username: &str,
     env: &[(&str, &str)],
 ) -> std::process::Output {
+    enpass_command_call("enpass-fill", options, origin, username, env)
+}
+
+fn enpass_command_call(
+    command: &str,
+    options: &[&str],
+    origin: &str,
+    username: &str,
+    env: &[(&str, &str)],
+) -> std::process::Output {
     let mut args = options.to_vec();
-    args.extend(["enpass-fill", "--origin", origin, "--username", username]);
+    args.extend([command, "--origin", origin, "--username", username]);
     browser_cli(&args, env)
 }
 
@@ -857,12 +867,22 @@ fn daemon_only_commands_are_rejected_by_chromium_and_wpe() {
 }
 
 fn assert_enpass_request(reader: &mut impl BufRead, origin: &str, account: &str, instance: &str) {
+    assert_enpass_command(reader, "enpass_fill", origin, account, instance);
+}
+
+fn assert_enpass_command(
+    reader: &mut impl BufRead,
+    command: &str,
+    origin: &str,
+    account: &str,
+    instance: &str,
+) {
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
     let request: serde_json::Value = serde_json::from_str(&line).unwrap();
     let argument = serde_json::json!({"origin": origin, "username": account}).to_string();
     let expected = serde_json::json!({
-        "tab": 9, "instance": instance, "command": "enpass_fill", "argument": argument
+        "tab": 9, "instance": instance, "command": command, "argument": argument
     });
     assert_eq!(without_capability(request), expected);
 }
@@ -950,6 +970,95 @@ fn enpass_fill_sends_exact_request_and_redacts_all_results() {
             assert!(stdout.is_empty());
             assert_eq!(stderr.trim(), message);
         }
+    }
+    server.join().unwrap();
+    std::fs::remove_dir_all(runtime).unwrap();
+}
+
+#[test]
+fn enpass_second_step_reports_only_fixed_outcomes_and_waits_for_the_user() {
+    let (runtime, listener) = browser_runtime("enpass-second-step");
+    let env = [("XDG_RUNTIME_DIR", runtime.to_str().unwrap())];
+    let origin = "https://example.test";
+    let account = "fixture-account";
+    let call = |backend| {
+        enpass_command_call(
+            "enpass-second-step",
+            &["--browser", backend, "--tab", "9"],
+            origin,
+            account,
+            &env,
+        )
+    };
+    let rejected = call("wpe");
+    assert_eq!(
+        String::from_utf8_lossy(&rejected.stderr).trim(),
+        "Error: enpass-second-step requires --browser browser"
+    );
+    let cases = [
+        (
+            r#"{"ok":true,"result":"code filled"}"#,
+            "✓ One-time code filled. The form is not submitted",
+        ),
+        (
+            r#"{"ok":true,"result":"filled"}"#,
+            "Error: Enpass second step was not confirmed",
+        ),
+        (
+            r#"{"ok":false,"error":"denied","result":"do-not-print"}"#,
+            "Error: Enpass second step denied: Enpass did not find exactly one login with a one-time code for this site and username. Enpass does not tell which part is missing. Ask the user to check the item",
+        ),
+        (
+            r#"{"ok":false,"error":"denied: locked"}"#,
+            "Error: Enpass second step denied: Enpass is locked. Ask the user to unlock it, then try again",
+        ),
+        (
+            r#"{"ok":false,"error":"unavailable: no_code_field"}"#,
+            "Error: Enpass second step unavailable: the page shows no one-time code field that can be filled. For a passkey, click the passkey button of the page. Backup codes are not supported",
+        ),
+        (
+            r#"{"ok":false,"error":"unavailable: several_code_fields"}"#,
+            "Error: Enpass second step unavailable: the page shows more than one possible code field. Close the other forms first",
+        ),
+        (
+            r#"{"ok":false,"error":"do-not-print"}"#,
+            "Error: Browser command failed",
+        ),
+    ];
+    let server = std::thread::spawn(move || {
+        for (index, (response, _)) in cases.iter().enumerate() {
+            reply_to_browser_request(
+                &listener,
+                serde_json::json!({"tab":0,"command":"list","argument":""}),
+                serde_json::json!([{"id":9,"title":"Fixture","url":origin,"loaded":true,"instance":"daemon-2"}]),
+            );
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = std::io::BufReader::new(stream);
+            assert_enpass_command(
+                &mut reader,
+                "enpass_second_step",
+                origin,
+                account,
+                "daemon-2",
+            );
+            if index == 0 {
+                // An approval in Enpass can take longer than the five-second regular deadline.
+                std::thread::sleep(std::time::Duration::from_secs(6));
+            }
+            writeln!(reader.into_inner(), "{response}").unwrap();
+        }
+    });
+    for (_, message) in cases {
+        let output = call("browser");
+        let success = message.starts_with('✓');
+        assert_eq!(output.status.success(), success);
+        let (shown, empty) = if success {
+            (output.stdout, output.stderr)
+        } else {
+            (output.stderr, output.stdout)
+        };
+        assert_eq!(String::from_utf8(shown).unwrap().trim(), message);
+        assert!(empty.is_empty());
     }
     server.join().unwrap();
     std::fs::remove_dir_all(runtime).unwrap();

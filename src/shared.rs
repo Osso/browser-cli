@@ -113,7 +113,7 @@ async fn send_with_limit(
     max_response_bytes: usize,
 ) -> Result<serde_json::Value> {
     let deadline = match request.command {
-        "enpass_fill" => ENPASS_FILL_TIMEOUT,
+        "enpass_fill" | "enpass_second_step" => ENPASS_FILL_TIMEOUT,
         "click" | "hover" | "click_direct" | "hover_direct" => POINTER_TIMEOUT,
         _ => IO_TIMEOUT,
     };
@@ -610,10 +610,9 @@ async fn run_page_command(
 ) -> Result<()> {
     let (name, argument) = command_request(backend, command)?;
     let (tab_id, instance) = resolve_tab(backend, selection).await?;
-    let instance = if name == "enpass_fill" {
-        Some(fetch_tab_instance(backend, tab_id, instance, "Enpass fill").await?)
-    } else {
-        instance
+    let instance = match enpass_action(name) {
+        Some(action) => Some(fetch_tab_instance(backend, tab_id, instance, action).await?),
+        None => instance,
     };
     // Older daemons ignore snapshot arguments and return the whole document.
     if name == "snapshot" && !argument.is_empty() {
@@ -659,6 +658,12 @@ fn print_page_result(name: &str, result: &serde_json::Value, json: bool) -> Resu
                 _ => bail!("Enpass fill was not confirmed"),
             };
             println!("{message}");
+        }
+        "enpass_second_step" => {
+            if result.as_str() != Some("code filled") {
+                bail!("Enpass second step was not confirmed");
+            }
+            println!("✓ One-time code filled. The form is not submitted");
         }
         "fill" | "type" => println!("✓ {name}"),
         "back" | "forward" | "reload" => {
@@ -892,6 +897,9 @@ fn command_request(backend: SharedBackend, command: Command) -> Result<(&'static
         Command::EnpassFill { origin, username } => {
             ("enpass_fill", enpass_argument(&origin, &username)?)
         }
+        Command::EnpassSecondStep { origin, username } => {
+            ("enpass_second_step", enpass_argument(&origin, &username)?)
+        }
         Command::Back => ("back", String::new()),
         Command::Forward => ("forward", String::new()),
         Command::Reload => ("reload", String::new()),
@@ -1077,6 +1085,32 @@ async fn write_request(stream: &mut UnixStream, request: &[u8]) -> Result<()> {
         .context("Failed to finish browser request")
 }
 
+/// The name of an Enpass daemon command in messages.
+fn enpass_action(command: &str) -> Option<&'static str> {
+    match command {
+        "enpass_fill" => Some("Enpass fill"),
+        "enpass_second_step" => Some("Enpass second step"),
+        _ => None,
+    }
+}
+
+/// The reasons that have another meaning for the second step than for a login fill.
+fn second_step_failure(reason: &str) -> Option<&'static str> {
+    Some(match reason {
+        "denied" => {
+            "denied: Enpass did not find exactly one login with a one-time code for this site and username. Enpass does not tell which part is missing. Ask the user to check the item"
+        }
+        "unavailable: no_code_field" => {
+            "unavailable: the page shows no one-time code field that can be filled. For a passkey, click the passkey button of the page. Backup codes are not supported"
+        }
+        "unavailable: several_code_fields" => {
+            "unavailable: the page shows more than one possible code field. Close the other forms first"
+        }
+        "unavailable: enpass_error" => "unavailable: Enpass could not give the one-time code",
+        _ => return enpass_failure(reason),
+    })
+}
+
 /// Explains a failed `enpass-fill` and names the next step. The daemon's own text is never shown.
 fn enpass_failure(reason: &str) -> Option<&'static str> {
     Some(match reason {
@@ -1127,9 +1161,13 @@ fn response_result(command: &str, response: Response) -> Result<serde_json::Valu
     }
     let reason = response.error.as_ref().and_then(serde_json::Value::as_str);
     // The Enpass spec allows only its fixed outcomes; other replies stay redacted.
-    if command == "enpass_fill" {
-        if let Some(failure) = reason.and_then(enpass_failure) {
-            bail!("Enpass fill {failure}");
+    if let Some(action) = enpass_action(command) {
+        let explain = match command {
+            "enpass_second_step" => second_step_failure,
+            _ => enpass_failure,
+        };
+        if let Some(failure) = reason.and_then(explain) {
+            bail!("{action} {failure}");
         }
     } else if let Some(reason) = reason {
         // Browser's daemon errors are fixed rule strings; relay them verbatim.

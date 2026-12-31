@@ -10,6 +10,7 @@
 - [ ] Allow a 70-second socket deadline only for the interactive action; ordinary commands retain their five-second deadline. The fixture confirms that Enpass succeeds after six seconds, but does not wait out the full deadline.
 - [x] When the page shows only a username field, the browser fills it without Enpass and answers `username filled`. Print that the form must continue and that the command must run again for the password.
 - [x] Print fixed success only for `{"ok":true,"result":"filled"}`; report `denied` and `unavailable` with a fixed text for each known reason, which names the cause and the next step (`enpass_failure` in `src/shared.rs`). A denial without a reason normally means that there is not exactly one matching login; Enpass does not say more, because that would tell what the vault contains. Other replies fail without relaying daemon data or input values.
+- [x] `enpass-second-step --origin <origin> --username <account>` sends `enpass_second_step` for the one-time code of the second sign-in step, with the same target, argument, signing, backend and deadline rules. Print fixed success only for `code filled`. Use its own texts for `denied`, `no_code_field`, `several_code_fields` and `enpass_error` (`second_step_failure` in `src/shared.rs`). The code never reaches the CLI. Passkeys start with a click on the page's own button; backup codes are not supported.
 - [ ] The browser confirms actual DOM fill before reporting `filled`; no password reaches the CLI and no form submission is requested.
 
 ## How it works

@@ -170,6 +170,8 @@ browser-cli --browser browser --session research enpass-fill --origin https://ex
 
 This explicit action requests an Enpass login fill for the selected tab, exact serialized origin, and exact account username. Pass an HTTPS origin without a trailing slash, path, credentials, query, or fragment; HTTP is allowed only for `localhost` (including a port). The interactive request has a 70-second deadline. The CLI receives no password and prints only fixed confirmation or a sanitized failure, which names the cause and the next step. On the first page of a login in two steps it fills only the username; run it again when the password field shows. The browser performs document binding and confirms actual DOM filling. This command does not submit forms, replace Secrets Broker commands, or use ordinary page fill. Chromium and WPE reject it before any browser connection. See [the Enpass fill contract](docs/specs/enpass-fill.md).
 
+For the second sign-in step, `enpass-second-step` takes the same options and requests the one-time code of the same account. It fills the code field and does not submit the form; the CLI never receives the code. It does not support backup codes. For a passkey, click the passkey button of the page.
+
 ### JavaScript dialogs
 
 ```bash

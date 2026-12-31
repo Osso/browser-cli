@@ -108,6 +108,15 @@ enum Command {
         #[arg(long, allow_hyphen_values = true)]
         username: String,
     },
+    /// Request the Enpass one-time code for the second sign-in step in a selected browser-daemon tab
+    EnpassSecondStep {
+        /// Exact serialized HTTPS origin (HTTP localhost is also supported)
+        #[arg(long, allow_hyphen_values = true)]
+        origin: String,
+        /// Exact saved account username
+        #[arg(long, allow_hyphen_values = true)]
+        username: String,
+    },
     /// Show or answer the JavaScript dialog of this session's own Agent tab (browser/agent only)
     Dialog {
         #[command(subcommand)]
@@ -495,10 +504,10 @@ async fn main() -> Result<()> {
     if matches!(cli.command, Command::Capabilities) {
         return capabilities::print(backend, cli.json).await;
     }
-    if matches!(cli.command, Command::EnpassFill { .. })
+    if let Some(name) = enpass_command(&cli.command)
         && !matches!(backend, BrowserKind::Browser | BrowserKind::Agent)
     {
-        bail!("enpass-fill requires --browser browser");
+        bail!("{name} requires --browser browser");
     }
     if let Some(name) = daemon_only_command(&cli.command)
         && daemon_backend(backend).is_none()
@@ -506,6 +515,14 @@ async fn main() -> Result<()> {
         bail!("{name} requires --browser browser or --browser agent");
     }
     dispatch(cli, backend).await
+}
+
+fn enpass_command(command: &Command) -> Option<&'static str> {
+    match command {
+        Command::EnpassFill { .. } => Some("enpass-fill"),
+        Command::EnpassSecondStep { .. } => Some("enpass-second-step"),
+        _ => None,
+    }
 }
 
 fn daemon_only_command(command: &Command) -> Option<&'static str> {
@@ -596,7 +613,9 @@ async fn run_basic_page_command(
             secret_file::save_from_chromium(browser, &target, &output).await
         }
         Command::Wait(args) => commands::cmd_wait(browser, args).await,
-        Command::EnpassFill { .. } => bail!("enpass-fill requires --browser browser"),
+        Command::EnpassFill { .. } | Command::EnpassSecondStep { .. } => {
+            bail!("Enpass commands require --browser browser")
+        }
         Command::BrokerUnlock { .. } | Command::BrokerFill { .. } => {
             bail!("Broker commands must use the Chromium command dispatcher")
         }
