@@ -205,7 +205,7 @@ enum Command {
     Press { key: String },
     /// Capture the viewport, an element, or an annotated view (default JPEG quality 15)
     Screenshot(screenshot::ScreenshotArgs),
-    /// Evaluate JavaScript
+    /// Evaluate JavaScript. With --browser browser, globals do not persist between calls and eval does not await Promises
     Eval { script: String },
     /// Get page information
     Get {
