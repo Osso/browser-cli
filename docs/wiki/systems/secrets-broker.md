@@ -1,6 +1,6 @@
 # Secrets Broker integration
 
-`browser-cli` is a credential-free Secrets Broker consumer. It uses the local `system/secrets-broker-client` crate for Unix-socket framing and protocol transport. Browser-cli retains browser-specific policy: exact-host scope mapping and CDP target discovery.
+`browser-cli` is a credential-free Secrets Broker consumer. It uses the pinned `secrets-broker-client` crate for Unix-socket framing and protocol transport. Browser-cli retains browser-specific policy: exact-host scope mapping and CDP target discovery.
 
 ## Commands
 

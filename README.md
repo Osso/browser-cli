@@ -8,7 +8,7 @@ See the [agent automation roadmap](docs/specs/agent-automation.md) for planned c
 
 `./deploy.sh` builds the locked release and verifies the installed hash. It installs to `/usr/local/bin`. Before moving an existing installation, update external callers and form-broker consumer registrations that still use the old path.
 
-Build from the shared Projects tree, which contains `system/secrets-broker-client` alongside `cli`. Standalone release builds need that same client checkout; older release binaries still use the previous proxy key location.
+Older release binaries still use the previous proxy key location.
 
 ## Chromium prerequisites (`--browser chromium` only)
 
@@ -183,7 +183,7 @@ browser-cli --browser agent --session research dialog answer 5f0c2a4e-8b1d-4c3a-
 
 ## Secrets Broker integration
 
-`browser-cli` uses the local `system/secrets-broker-client` crate, for socket framing and protocol transport. It never opens the credential store or accepts credential values as arguments. The broker service listens on `/run/secrets-broker/broker.sock` by default.
+`browser-cli` uses the pinned `secrets-broker-client` crate, for socket framing and protocol transport. It never opens the credential store or accepts credential values as arguments. The broker service listens on `/run/secrets-broker/broker.sock` by default.
 
 ```bash
 browser-cli --browser chromium broker-unlock --scope browser:citi

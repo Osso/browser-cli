@@ -6,7 +6,7 @@
 
 ### Transport and secret boundary
 
-- [x] Use the local `system/secrets-broker-client` crate for socket and protocol transport.
+- [x] Use the pinned `secrets-broker-client` crate for socket and protocol transport.
 - [x] Send only the requested broker scope and CDP target ID for browser fill; never send credential field values.
 - [x] Return filled-count metadata rather than credential values.
 - [x] Rely on the broker to verify the exact registered browser origin before filling.
