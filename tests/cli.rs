@@ -844,6 +844,51 @@ fn enpass_fill_rejects_missing_targets_invalid_origins_and_other_backends() {
 }
 
 #[test]
+fn enpass_item_rejects_noncanonical_uuids_and_other_backends() {
+    let (runtime, listener) = browser_runtime("enpass-item-reject");
+    let env = [("XDG_RUNTIME_DIR", runtime.to_str().unwrap())];
+    let item = "0b9d1c52-7e3a-4f60-8a1b-2c3d4e5f6a7b";
+    let call = |command: &str, backend: &str, item: &str| {
+        let options = ["--browser", backend, "--tab", "9"];
+        let mut args = options.to_vec();
+        args.extend([command, "--origin", "https://example.test"]);
+        args.extend(["--username", "fixture", "--item", item]);
+        let output = browser_cli(&args, &env);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        String::from_utf8(output.stderr).unwrap()
+    };
+    for command in ["enpass-fill", "enpass-second-step"] {
+        for invalid in [
+            "",
+            "not-a-uuid",
+            "0B9D1C52-7E3A-4F60-8A1B-2C3D4E5F6A7B",
+            "0b9d1c527e3a4f608a1b2c3d4e5f6a7b",
+            "{0b9d1c52-7e3a-4f60-8a1b-2c3d4e5f6a7b}",
+            "0b9d1c52-7e3a-4f60-8a1b-2c3d4e5f6a7g",
+            "0b9d1c5-27e3a-4f60-8a1b-2c3d4e5f6a7b",
+        ] {
+            assert_eq!(
+                call(command, "browser", invalid).trim(),
+                "Error: Enpass item must be a canonical UUID: lowercase hexadecimal in 8-4-4-4-12 form"
+            );
+        }
+        for backend in ["agent", "chromium", "wpe"] {
+            assert_eq!(
+                call(command, backend, item).trim(),
+                format!("Error: {command} requires --browser browser")
+            );
+        }
+    }
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    std::fs::remove_dir_all(runtime).unwrap();
+}
+
+#[test]
 fn daemon_only_commands_are_rejected_by_chromium_and_wpe() {
     for backend in ["chromium", "wpe"] {
         for action in [
@@ -913,6 +958,16 @@ fn enpass_fill_sends_exact_request_and_redacts_all_results() {
             r#"{"ok":false,"error":"denied: locked"}"#,
             false,
             "Error: Enpass fill denied: Enpass is locked. Ask the user to unlock it, then try again",
+        ),
+        (
+            r#"{"ok":false,"error":"denied: 12 items match"}"#,
+            false,
+            "Error: Enpass fill denied: 12 items match. Select one with --item UUID",
+        ),
+        (
+            r#"{"ok":false,"error":"denied: do-not-print items match"}"#,
+            false,
+            "Error: Browser command failed",
         ),
         (
             r#"{"ok":false,"error":"denied: do-not-print"}"#,
@@ -1011,6 +1066,10 @@ fn enpass_second_step_reports_only_fixed_outcomes_and_waits_for_the_user() {
         (
             r#"{"ok":false,"error":"denied: locked"}"#,
             "Error: Enpass second step denied: Enpass is locked. Ask the user to unlock it, then try again",
+        ),
+        (
+            r#"{"ok":false,"error":"denied: 2 items match"}"#,
+            "Error: Enpass second step denied: 2 items match. Select one with --item UUID",
         ),
         (
             r#"{"ok":false,"error":"unavailable: no_code_field"}"#,

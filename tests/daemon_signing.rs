@@ -226,6 +226,40 @@ async fn enpass_fill_signs_only_the_selected_instance() {
 }
 
 #[tokio::test]
+async fn enpass_item_is_sent_and_signed_for_both_actions() {
+    let daemon = Daemon::bind("browser", "browser");
+    let origin = "https://example.test";
+    let item = "0b9d1c52-7e3a-4f60-8a1b-2c3d4e5f6a7b";
+    let argument = json!({"origin":origin,"username":"fixture","item":item}).to_string();
+    let tabs =
+        json!([{"id":9,"title":"","url":origin,"loaded":true,"instance":"selected"}]).to_string();
+    for (action, command, result) in [
+        ("enpass-fill", "enpass_fill", "filled"),
+        ("enpass-second-step", "enpass_second_step", "code filled"),
+    ] {
+        let mut args = vec!["--tab", "9", action, "--origin", origin];
+        args.extend(["--username", "fixture", "--item", item]);
+        let list = json!({"tab":0,"command":"list","argument":""});
+        let request = json!({"tab":9,"instance":"selected","command":command,"argument":argument});
+        let output = daemon
+            .run(
+                &daemon.runtime,
+                &args,
+                &[(list, ok(&tabs)), (request, ok(result))],
+            )
+            .await;
+        assert!(output.status.success(), "{action}: {output:?}");
+        assert_eq!(
+            daemon.take_signing_calls(),
+            [
+                signing_call("list", "0", "none", ""),
+                signing_call(command, "9", "selected", &argument)
+            ]
+        );
+    }
+}
+
+#[tokio::test]
 async fn each_request_is_signed_with_its_own_command_tab_instance_and_argument() {
     for (backend, socket_dir) in BACKENDS {
         let daemon = Daemon::bind(backend, socket_dir);

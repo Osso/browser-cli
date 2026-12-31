@@ -6,7 +6,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::time::{Duration, Instant, sleep, timeout};
 
-use crate::{Command, DialogCommand, GetCommand, TabsCommand};
+use crate::{Command, DialogCommand, EnpassArgs, GetCommand, TabsCommand};
 mod downloads;
 mod signing;
 
@@ -894,12 +894,8 @@ fn session_store(backend: SharedBackend) -> Result<crate::tab_target::SessionSto
 
 fn command_request(backend: SharedBackend, command: Command) -> Result<(&'static str, String)> {
     let request = match command {
-        Command::EnpassFill { origin, username } => {
-            ("enpass_fill", enpass_argument(&origin, &username)?)
-        }
-        Command::EnpassSecondStep { origin, username } => {
-            ("enpass_second_step", enpass_argument(&origin, &username)?)
-        }
+        Command::EnpassFill { login } => ("enpass_fill", enpass_argument(&login)?),
+        Command::EnpassSecondStep { login } => ("enpass_second_step", enpass_argument(&login)?),
         Command::Back => ("back", String::new()),
         Command::Forward => ("forward", String::new()),
         Command::Reload => ("reload", String::new()),
@@ -978,17 +974,37 @@ fn broker_unsupported(backend: SharedBackend, command: &str) -> anyhow::Error {
     )
 }
 
-fn enpass_argument(origin: &str, username: &str) -> Result<String> {
+fn enpass_argument(login: &EnpassArgs) -> Result<String> {
+    let EnpassArgs {
+        origin,
+        username,
+        item,
+    } = login;
     let url = reqwest::Url::parse(origin).map_err(|_| anyhow::anyhow!("Invalid Enpass origin"))?;
     let secure = url.scheme() == "https";
     let local = url.scheme() == "http" && url.host_str() == Some("localhost");
-    if !(secure || local) || url.origin().ascii_serialization() != origin {
+    if !(secure || local) || url.origin().ascii_serialization() != *origin {
         bail!("Enpass origin must be an exact serialized HTTPS origin or HTTP localhost origin");
     }
     if username.is_empty() {
         bail!("Enpass username must not be empty");
     }
-    Ok(serde_json::json!({"origin": origin, "username": username}).to_string())
+    let mut argument = serde_json::json!({"origin": origin, "username": username});
+    if let Some(item) = item {
+        if !is_canonical_uuid(item) {
+            bail!("Enpass item must be a canonical UUID: lowercase hexadecimal in 8-4-4-4-12 form");
+        }
+        argument["item"] = item.as_str().into();
+    }
+    Ok(argument.to_string())
+}
+
+fn is_canonical_uuid(text: &str) -> bool {
+    text.len() == 36
+        && text.bytes().enumerate().all(|(index, byte)| match index {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => matches!(byte, b'0'..=b'9' | b'a'..=b'f'),
+        })
 }
 
 fn get_request(what: GetCommand) -> (&'static str, String) {
@@ -1155,6 +1171,15 @@ fn enpass_failure(reason: &str) -> Option<&'static str> {
     })
 }
 
+/// The count in the daemon's `denied: N items match`.
+fn matching_item_count(reason: &str) -> Option<u32> {
+    reason
+        .strip_prefix("denied: ")?
+        .strip_suffix(" items match")?
+        .parse()
+        .ok()
+}
+
 fn response_result(command: &str, response: Response) -> Result<serde_json::Value> {
     if response.ok {
         return response.result.context("Browser response has no result");
@@ -1166,6 +1191,9 @@ fn response_result(command: &str, response: Response) -> Result<serde_json::Valu
             "enpass_second_step" => second_step_failure,
             _ => enpass_failure,
         };
+        if let Some(count) = reason.and_then(matching_item_count) {
+            bail!("{action} denied: {count} items match. Select one with --item UUID");
+        }
         if let Some(failure) = reason.and_then(explain) {
             bail!("{action} {failure}");
         }

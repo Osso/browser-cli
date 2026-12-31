@@ -68,6 +68,19 @@ struct Cli {
 }
 
 #[derive(Args)]
+struct EnpassArgs {
+    /// Exact serialized HTTPS origin (HTTP localhost is also supported)
+    #[arg(long, allow_hyphen_values = true)]
+    origin: String,
+    /// Exact saved account username
+    #[arg(long, allow_hyphen_values = true)]
+    username: String,
+    /// Enpass item UUID (lowercase, with hyphens) to select one of several matching logins
+    #[arg(long, value_name = "UUID", allow_hyphen_values = true)]
+    item: Option<String>,
+}
+
+#[derive(Args)]
 struct BrokerArgs {
     /// Explicit Secrets Broker scope
     #[arg(long)]
@@ -101,21 +114,13 @@ enum Command {
     },
     /// Request approved Enpass login fill in a selected browser-daemon tab
     EnpassFill {
-        /// Exact serialized HTTPS origin (HTTP localhost is also supported)
-        #[arg(long, allow_hyphen_values = true)]
-        origin: String,
-        /// Exact saved account username
-        #[arg(long, allow_hyphen_values = true)]
-        username: String,
+        #[command(flatten)]
+        login: EnpassArgs,
     },
     /// Request the Enpass one-time code for the second sign-in step in a selected browser-daemon tab
     EnpassSecondStep {
-        /// Exact serialized HTTPS origin (HTTP localhost is also supported)
-        #[arg(long, allow_hyphen_values = true)]
-        origin: String,
-        /// Exact saved account username
-        #[arg(long, allow_hyphen_values = true)]
-        username: String,
+        #[command(flatten)]
+        login: EnpassArgs,
     },
     /// Show or answer the JavaScript dialog of this session's own Agent tab (browser/agent only)
     Dialog {
