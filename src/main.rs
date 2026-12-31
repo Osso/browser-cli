@@ -510,7 +510,7 @@ async fn main() -> Result<()> {
         return capabilities::print(backend, cli.json).await;
     }
     if let Some(name) = enpass_command(&cli.command)
-        && !matches!(backend, BrowserKind::Browser | BrowserKind::Agent)
+        && !matches!(backend, BrowserKind::Browser)
     {
         bail!("{name} requires --browser browser");
     }
