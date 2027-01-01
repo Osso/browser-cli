@@ -514,6 +514,7 @@ async fn create_and_store_session(
 fn validate_command(command: &Command) -> Result<()> {
     match command {
         Command::Open { .. }
+        | Command::GlobalcomixWebNext
         | Command::BrokerFill { .. }
         | Command::BrokerUnlock { .. }
         | Command::Close
@@ -522,6 +523,9 @@ fn validate_command(command: &Command) -> Result<()> {
         | Command::Fill { .. }
         | Command::Press { .. }
         | Command::Get { .. } => Ok(()),
+        Command::Screenshot(args) if !args.full && args.element.is_none() && !args.annotate => {
+            args.validate()
+        }
         Command::Wait(args) if matches!(args.condition().kind, "attached" | "visible") => Ok(()),
         Command::Snapshot(_) if is_supported_interactive_snapshot(command) => Ok(()),
         Command::Wait(_) => bail!("WPE supports only selector, --visible or millisecond waits"),
@@ -584,6 +588,21 @@ async fn dispatch(
     match command {
         Command::Open { url } => open_url(driver, &url).await,
         Command::Close => close_session(driver, session).await,
+        Command::GlobalcomixWebNext => enable_web_next(driver).await,
+        Command::Screenshot(args) => {
+            let result = driver
+                .request(
+                    reqwest::Method::GET,
+                    &driver.session_path("screenshot"),
+                    None,
+                )
+                .await?;
+            args.save_png(
+                result["value"]
+                    .as_str()
+                    .context("WebDriver did not return a screenshot")?,
+            )
+        }
         Command::BrokerFill { broker } => {
             let scope = broker_scope(driver, &broker).await?;
             crate::fill_target(&broker, &scope, &driver.session_id)
@@ -626,6 +645,24 @@ async fn broker_scope(driver: &Driver, args: &crate::BrokerArgs) -> Result<Strin
         url,
         args.scope.as_deref(),
     )
+}
+
+async fn enable_web_next(driver: &Driver) -> Result<()> {
+    let page = driver
+        .request(reqwest::Method::GET, &driver.session_path("url"), None)
+        .await?;
+    anyhow::ensure!(
+        page["value"] == "https://globalcomix.com/favicon.ico",
+        "Open https://globalcomix.com/favicon.ico first"
+    );
+    driver
+        .request(
+            reqwest::Method::POST,
+            &driver.session_path("cookie"),
+            Some(json!({"cookie":{"name":"web_next","value":"1","path":"/"}})),
+        )
+        .await?;
+    Ok(())
 }
 
 async fn open_url(driver: &Driver, url: &str) -> Result<()> {

@@ -102,6 +102,8 @@ struct BrokerArgs {
 enum Command {
     /// List the selected backend's operations, without selecting or creating a tab
     Capabilities,
+    /// Enable the public web_next layout preference on GlobalComix (WPE only)
+    GlobalcomixWebNext,
     /// Request approval to unlock a Secrets Broker scope
     BrokerUnlock {
         #[command(flatten)]
@@ -553,6 +555,9 @@ async fn dispatch(cli: Cli, backend: BrowserKind) -> Result<()> {
             .or_else(|| std::env::var("BROWSER_CLI_SESSION").ok());
         let port = cli.port.context("--port is required for --browser wpe")?;
         return wpe::run(cli.command, port, session, cli.tab, cli.json).await;
+    }
+    if matches!(cli.command, Command::GlobalcomixWebNext) {
+        bail!("globalcomix-web-next requires --browser wpe");
     }
     if let Some(backend) = daemon_backend(backend) {
         let (tab, session) = match selected_tab(cli.tab, cli.session)? {

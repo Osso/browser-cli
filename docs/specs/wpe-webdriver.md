@@ -10,6 +10,8 @@
 - [x] When the driver reports `invalid session id`, `open` replaces the stored session. Other commands remove the record and tell the user to run `open`.
 - [x] Require `--tab <handle>` when a named session has multiple window handles; reject handles outside that session.
 - [x] `broker-unlock` and `broker-fill` require an existing named session. Select its window and top frame under the session lock. Use the [Secrets Broker](secrets-broker.md) scope rules. Send only scope and stored session ID for fill. Do not accept credentials, select another session, or submit.
+- [x] `globalcomix-web-next` sets only the non-secret `web_next=1` cookie at `/` from `https://globalcomix.com/favicon.ico`. Accept no cookie data from the caller.
+- [x] `screenshot` saves the current viewport in PNG or JPEG. Reject full-page, element and annotated capture.
 - [x] Support navigation, URL/title/text, CSS click/fill/type, active-element key press, selector/millisecond wait, `wait --visible` until at least one match is displayed, interactive DOM label snapshot, and session close.
 - [x] Before native CSS click/fill/type, require exactly one match in the selected window. Multiple matches, invalid CSS, and unsupported probe responses fail without dispatch.
 - [x] Within a 1.5-second readiness budget, require a displayed, enabled target with two consecutive matching bounds samples for the same element and a center that receives pointer events. A wholly offscreen target can be scrolled into view before sampling again.

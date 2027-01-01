@@ -386,6 +386,57 @@ async fn webdriver_visible_wait_skips_hidden_matches_until_one_is_displayed() {
     );
 }
 
+#[tokio::test]
+async fn webdriver_monitor_preference_is_bound_to_the_bootstrap_page() {
+    let (driver, server) = start_action_driver([
+        ("/url", json!({"value":"https://example.test/favicon.ico"})),
+        (
+            "/url",
+            json!({"value":"https://globalcomix.com/favicon.ico"}),
+        ),
+        ("/cookie", json!({"value":null})),
+    ])
+    .await;
+    assert!(
+        enable_web_next(&driver)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Open https://globalcomix.com/favicon.ico first")
+    );
+    dispatch(Command::GlobalcomixWebNext, &driver, "fixture", false)
+        .await
+        .unwrap();
+    assert_eq!(
+        server.await.unwrap()[2].1,
+        json!({"cookie":{"name":"web_next","value":"1","path":"/"}})
+    );
+}
+
+#[tokio::test]
+async fn webdriver_monitor_captures_only_the_viewport() {
+    use clap::Parser;
+    let full = crate::Cli::try_parse_from(["browser-cli", "screenshot", "--full"])
+        .unwrap()
+        .command;
+    assert!(validate_command(&full).is_err());
+    let command = crate::Cli::try_parse_from(["browser-cli", "screenshot", "--format", "png"])
+        .unwrap()
+        .command;
+    validate_command(&command).unwrap();
+    let (driver, server) =
+        start_action_driver([("/screenshot", json!({"value":"invalid!"}))]).await;
+    let error = dispatch(command, &driver, "fixture", false)
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("Invalid base64 screenshot payload")
+    );
+    assert_eq!(server.await.unwrap().len(), 1);
+}
+
 fn element_ref(id: &str) -> Value {
     json!({(ELEMENT_KEY): id})
 }
