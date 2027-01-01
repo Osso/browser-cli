@@ -360,6 +360,32 @@ async fn webdriver_broker_refuses_insecure_current_origin_before_fill() {
     assert_eq!(server.await.unwrap().len(), 2);
 }
 
+#[tokio::test]
+async fn webdriver_visible_wait_skips_hidden_matches_until_one_is_displayed() {
+    use clap::Parser;
+    let command = crate::Cli::try_parse_from(["browser-cli", "wait", "--visible", ".profile"])
+        .unwrap()
+        .command;
+    validate_command(&command).unwrap();
+    let (driver, server) = start_action_driver([
+        ("/elements", json!({"value":[element_ref("hidden")]})),
+        ("/element/hidden/displayed", json!({"value":false})),
+        (
+            "/elements",
+            json!({"value":[element_ref("hidden"),element_ref("shown")]}),
+        ),
+        ("/element/hidden/displayed", json!({"value":false})),
+        ("/element/shown/displayed", json!({"value":true})),
+    ])
+    .await;
+    dispatch(command, &driver, "fixture", false).await.unwrap();
+    let requests = server.await.unwrap();
+    assert_eq!(
+        requests[0].1,
+        json!({"using":"css selector","value":".profile"})
+    );
+}
+
 fn element_ref(id: &str) -> Value {
     json!({(ELEMENT_KEY): id})
 }

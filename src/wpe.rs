@@ -136,7 +136,7 @@ impl Driver {
             .context("WPE WebDriver did not return an element handle")
     }
 
-    async fn find_unique_action_element(&self, selector: &str) -> Result<Option<String>> {
+    async fn matching_elements(&self, selector: &str) -> Result<Vec<String>> {
         let result = self
             .request(
                 reqwest::Method::POST,
@@ -147,14 +147,40 @@ impl Driver {
         let elements = result["value"]
             .as_array()
             .context("WPE WebDriver did not return a list of element handles")?;
-        match elements.as_slice() {
-            [] => Ok(None),
-            [element] => Ok(Some(
+        elements
+            .iter()
+            .map(|element| {
                 element[ELEMENT_KEY]
                     .as_str()
-                    .context("WPE WebDriver did not return an element handle")?
-                    .to_owned(),
-            )),
+                    .map(str::to_owned)
+                    .context("WPE WebDriver did not return an element handle")
+            })
+            .collect()
+    }
+
+    async fn any_visible(&self, selector: &str) -> Result<bool> {
+        for id in self.matching_elements(selector).await? {
+            match self.query_element_flag(&id, "displayed").await {
+                Ok(true) => return Ok(true),
+                Ok(false) => (),
+                Err(error)
+                    if error
+                        .to_string()
+                        .starts_with("WPE WebDriver stale element reference:") =>
+                {
+                    ()
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(false)
+    }
+
+    async fn find_unique_action_element(&self, selector: &str) -> Result<Option<String>> {
+        let elements = self.matching_elements(selector).await?;
+        match elements.as_slice() {
+            [] => Ok(None),
+            [element] => Ok(Some(element.clone())),
             _ => bail!(
                 "WPE selector {selector:?} is ambiguous ({} matches)",
                 elements.len()
@@ -496,9 +522,9 @@ fn validate_command(command: &Command) -> Result<()> {
         | Command::Fill { .. }
         | Command::Press { .. }
         | Command::Get { .. } => Ok(()),
-        Command::Wait(args) if args.target.is_some() => Ok(()),
+        Command::Wait(args) if matches!(args.condition().kind, "attached" | "visible") => Ok(()),
         Command::Snapshot(_) if is_supported_interactive_snapshot(command) => Ok(()),
-        Command::Wait(_) => bail!("WPE supports only selector or millisecond waits"),
+        Command::Wait(_) => bail!("WPE supports only selector, --visible or millisecond waits"),
         Command::Snapshot(_) => bail!(
             "WPE snapshot supports only 'snapshot --interactive'; output is an interactive DOM label list, not an accessibility tree"
         ),
@@ -725,6 +751,9 @@ async fn wait(driver: &Driver, args: crate::wait::WaitArgs) -> Result<()> {
     let condition = args.condition();
     condition
         .until(args.timeout_ms.unwrap_or(10_000), async || {
+            if condition.kind == "visible" {
+                return driver.any_visible(condition.target).await;
+            }
             match driver.element(condition.target).await {
                 Ok(_) => Ok(true),
                 Err(error)

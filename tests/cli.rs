@@ -62,7 +62,7 @@ fn capabilities_for_explicit_drivers_need_no_port_or_selection() {
         let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(result["backend"], backend);
         let commands = result["commands"].as_array().unwrap();
-        for command in ["click", "broker-fill", "broker-unlock"] {
+        for command in ["click", "broker-fill", "broker-unlock", "wait --visible"] {
             assert!(commands.contains(&serde_json::json!(command)));
         }
         for command in ["eval", "attach", "runtime exceptions", "find"] {

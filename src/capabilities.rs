@@ -14,6 +14,7 @@ const WPE: &[&str] = &[
     "get text",
     "snapshot -i",
     "wait",
+    "wait --visible",
     "broker-fill",
     "broker-unlock",
 ];
