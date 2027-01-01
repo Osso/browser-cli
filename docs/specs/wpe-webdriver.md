@@ -46,4 +46,4 @@
 
 ## Out of scope
 
-- Chromium automation changes, CDP features, accessibility-tree snapshots, screenshots, user-supplied JavaScript evaluation, tab management, URL/load-state waits, and remote/non-loopback drivers.
+- Chromium automation changes, CDP features, accessibility-tree snapshots, full-page, element and annotated screenshots, user-supplied JavaScript evaluation, tab management, URL/load-state waits, and remote/non-loopback drivers.
