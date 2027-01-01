@@ -426,7 +426,11 @@ async fn unlock_broker_scope(
 
 async fn run_broker_unlock(browser: &cdp::BrowserConfig, broker_args: BrokerArgs) -> Result<()> {
     let scope = unlock_broker_scope(browser, &broker_args).await?;
-    let scopes = broker::unlock(&broker_args.socket, &scope)?;
+    unlock_scope(&broker_args, &scope)
+}
+
+fn unlock_scope(broker_args: &BrokerArgs, scope: &str) -> Result<()> {
+    let scopes = broker::unlock(&broker_args.socket, scope)?;
     println!("Unlocked {}", scopes.join(", "));
     Ok(())
 }
@@ -441,7 +445,11 @@ async fn run_broker_fill(browser: &cdp::BrowserConfig, broker_args: BrokerArgs) 
             cdp::selected_target(browser).await?.id,
         )
     };
-    let filled = broker::fill(&broker_args.socket, &scope, &target_id)?;
+    fill_target(&broker_args, &scope, &target_id)
+}
+
+fn fill_target(broker_args: &BrokerArgs, scope: &str, target_id: &str) -> Result<()> {
+    let filled = broker::fill(&broker_args.socket, scope, target_id)?;
     println!("Filled {filled} credential fields");
     Ok(())
 }

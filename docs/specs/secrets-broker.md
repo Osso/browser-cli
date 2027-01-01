@@ -7,7 +7,7 @@
 ### Transport and secret boundary
 
 - [x] Use the pinned `secrets-broker-client` crate for socket and protocol transport.
-- [x] Send only the requested broker scope and CDP target ID for browser fill; never send credential field values.
+- [x] Send only the requested broker scope and either a CDP target ID or the stored session ID of the selected [WebDriver session](wpe-webdriver.md) for browser fill; never send credential field values.
 - [x] Return filled-count metadata rather than credential values.
 - [x] Rely on the broker to verify the exact registered browser origin before filling.
 - [x] Never submit the form; MFA and CAPTCHA remain user-driven.
@@ -36,6 +36,7 @@
 
 - `src/broker.rs` — shared-client broker operations, exact-host scope mapping, and approval/retry state machine.
 - `src/main.rs` — `broker-unlock`/`broker-fill` command dispatch, active-target discovery, and broker arguments.
+- `src/wpe.rs` — select the top frame in the named session before resolving a scope. The broker owns the endpoint and checks the registered origin.
 - `src/cdp.rs` — active CDP target discovery and target identifiers.
 - `Cargo.toml` — exact git revision for `secrets-broker-client`.
 - `Cargo.lock` — locked dependency version and exact git revision.

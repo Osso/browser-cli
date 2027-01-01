@@ -314,6 +314,52 @@ async fn start_action_driver(
     (driver, tokio::spawn(response(listener, replies)))
 }
 
+#[tokio::test]
+async fn webdriver_broker_fill_selects_top_frame_and_sends_only_scope_and_session() {
+    let (driver, server) = start_action_driver([("/frame", json!({"value":null}))]).await;
+    let (socket, verify) = crate::broker::tests::expect_fill("browser:fixture", "session-a");
+    let broker = crate::BrokerArgs {
+        socket,
+        scope: Some("browser:fixture".into()),
+        current_origin: false,
+        scope_config: None,
+    };
+    let command = Command::BrokerFill { broker };
+    validate_command(&command).unwrap();
+    dispatch(command, &driver, "fixture", false).await.unwrap();
+    verify();
+    assert_eq!(
+        server.await.unwrap(),
+        [("/session/session-a/frame".into(), json!({"id":null}))]
+    );
+}
+
+#[tokio::test]
+async fn webdriver_broker_refuses_insecure_current_origin_before_fill() {
+    let (driver, server) = start_action_driver([
+        ("/frame", json!({"value":null})),
+        ("/url", json!({"value":"http://example.test/"})),
+    ])
+    .await;
+    let path =
+        crate::broker::tests::write_scope_config(r#"{"example.test":"browser:fixture"}"#, 0o600);
+    let broker = crate::BrokerArgs {
+        socket: path.with_extension("sock"),
+        scope: None,
+        current_origin: true,
+        scope_config: Some(path.clone()),
+    };
+    let error = dispatch(Command::BrokerFill { broker }, &driver, "fixture", false)
+        .await
+        .unwrap_err();
+    std::fs::remove_file(path).unwrap();
+    assert!(
+        error.to_string().contains("requires an HTTPS origin"),
+        "{error}"
+    );
+    assert_eq!(server.await.unwrap().len(), 2);
+}
+
 fn element_ref(id: &str) -> Value {
     json!({(ELEMENT_KEY): id})
 }

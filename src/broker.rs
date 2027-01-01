@@ -113,7 +113,7 @@ fn read_and_validate_scope_config_metadata(config_path: &Path) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde::{Deserialize, Serialize};
     use std::io::{Read, Write};
@@ -257,6 +257,23 @@ mod tests {
         })
     }
 
+    pub(crate) fn expect_fill(
+        scope: &'static str,
+        target: &'static str,
+    ) -> (PathBuf, impl FnOnce()) {
+        let socket = broker_socket_path();
+        let server = spawn_broker_sequence(
+            &socket,
+            vec![BrokerPayload::BrowserFilled { filled_count: 2 }],
+        );
+        (socket.clone(), move || {
+            let requests = server.join().unwrap();
+            std::fs::remove_file(socket).unwrap();
+            assert_eq!(requests.len(), 1);
+            assert_fill_request(&requests[0], scope, target);
+        })
+    }
+
     #[test]
     fn authorized_fill_skips_approval() {
         let socket = broker_socket_path();
@@ -381,7 +398,7 @@ mod tests {
         std::fs::remove_file(socket).unwrap();
     }
 
-    fn write_scope_config(contents: &str, mode: u32) -> PathBuf {
+    pub(crate) fn write_scope_config(contents: &str, mode: u32) -> PathBuf {
         let path = std::env::temp_dir().join(format!(
             "browser-cli-scope-config-{}-{:?}.json",
             std::process::id(),

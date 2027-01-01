@@ -488,6 +488,8 @@ async fn create_and_store_session(
 fn validate_command(command: &Command) -> Result<()> {
     match command {
         Command::Open { .. }
+        | Command::BrokerFill { .. }
+        | Command::BrokerUnlock { .. }
         | Command::Close
         | Command::Click { .. }
         | Command::Type { .. }
@@ -556,6 +558,14 @@ async fn dispatch(
     match command {
         Command::Open { url } => open_url(driver, &url).await,
         Command::Close => close_session(driver, session).await,
+        Command::BrokerFill { broker } => {
+            let scope = broker_scope(driver, &broker).await?;
+            crate::fill_target(&broker, &scope, &driver.session_id)
+        }
+        Command::BrokerUnlock { broker } => {
+            let scope = broker_scope(driver, &broker).await?;
+            crate::unlock_scope(&broker, &scope)
+        }
         Command::Click { selector, .. } => click_element(driver, &selector).await,
         Command::Type { selector, text } => send_text(driver, &selector, &text, false).await,
         Command::Fill { selector, text } => send_text(driver, &selector, &text, true).await,
@@ -565,6 +575,31 @@ async fn dispatch(
         Command::Snapshot(args) => snapshot(driver, args.compact).await,
         _ => bail!("This command is not supported for --browser wpe; no CDP fallback is available"),
     }
+}
+
+/// The named-session lock covers window selection, top-frame selection and the broker call.
+async fn broker_scope(driver: &Driver, args: &crate::BrokerArgs) -> Result<String> {
+    driver
+        .request(
+            reqwest::Method::POST,
+            &driver.session_path("frame"),
+            Some(json!({"id":null})),
+        )
+        .await?;
+    if !args.current_origin {
+        return crate::explicit_broker_scope(args);
+    }
+    let page = driver
+        .request(reqwest::Method::GET, &driver.session_path("url"), None)
+        .await?;
+    let url = page["value"]
+        .as_str()
+        .context("WebDriver did not return a page URL")?;
+    crate::broker::read_mapped_scope_for_url(
+        &crate::scope_config_path(args)?,
+        url,
+        args.scope.as_deref(),
+    )
 }
 
 async fn open_url(driver: &Driver, url: &str) -> Result<()> {

@@ -26,7 +26,7 @@ src/
 - `attach` sends absolute paths; the daemon reads them in its own host file view. No picker, never submit the form.
 - Daemon errors are relayed verbatim. Never fall back to Chromium or to another tab.
 
-Broker integration is deliberately credential-free: browser-cli sends only a named scope and active CDP target ID to Secrets Broker.
+Broker integration is deliberately credential-free: browser-cli sends only a named scope and the selected CDP target or WebDriver session ID to Secrets Broker.
 
 ## Chromium CDP
 
@@ -41,7 +41,7 @@ Broker integration is deliberately credential-free: browser-cli sends only a nam
 ## WPE WebDriver
 
 - `--browser wpe` connects only to `127.0.0.1:<--port>`; `--port` and absolute `BROWSER_CLI_WPE_BINARY` are required.
-- WPE uses independent persisted W3C sessions by name, passes `--automation` to the release browser, and requires `--tab` when a session has multiple window handles.
+- WPE uses independent persisted W3C sessions by name, passes `--automation` to the release browser, selects the top frame before a broker request, and requires `--tab` when a session has multiple window handles.
 - WPE command support and tested coverage live in `docs/specs/wpe-webdriver.md`; unsupported commands never fall back to CDP.
 
 ## Tab selection
@@ -75,7 +75,7 @@ Key CDP methods used:
 - The mapping file is a mode-`0600`, current-user-owned regular JSON file from lowercase exact hostname to broker scope. Never add credentials, wildcards, suffix matching, symlinks, or permissive modes.
 - When `--scope` and `--current-origin` are combined, require exact equality. Fail closed for missing, malformed, insecure, unmapped, symlinked, non-regular, foreign-owned, or permissive modes.
 - `broker-fill` first requests the fill. An already-authorized request skips unlock. On `Locked`, request approval once for the resolved exact scope and retry the fill exactly once. Approval denial, approval unavailability, or a second `Locked` response fails closed; never retry approval or fill again.
-- The broker verifies the exact registered origin, fills approved selectors through CDP, and returns only filled-count metadata.
+- The broker verifies the exact registered origin, fills approved selectors through the registered CDP or WebDriver endpoint, and returns only filled-count metadata.
 - Browser-cli never opens the credential store, accepts credential values for this path, or submits the form during broker fill. The operator clicks submit; MFA and CAPTCHA remain user-driven.
 
 

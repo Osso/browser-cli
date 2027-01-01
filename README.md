@@ -64,7 +64,7 @@ browser-cli --browser wpe --port 4444 --session research snapshot --interactive 
 browser-cli --browser wpe --port 4444 --session research close
 ```
 
-The named session is an independent persistent WebDriver session. A WPE session with multiple window handles requires an explicit `--tab <handle>`; browser-cli rejects a handle that does not belong to that named session. WPE supports navigation, URL/title/text, CSS click/fill/type, key press, selector or millisecond wait, interactive DOM labels, and close. The snapshot is **not** a full accessibility tree. Unsupported commands return an error and do not use CDP. See [the WPE contract](docs/specs/wpe-webdriver.md) and [operation details](docs/wiki/systems/wpe-webdriver.md), including simulated-driver coverage.
+The named session is an independent persistent WebDriver session. A WPE session with multiple window handles requires an explicit `--tab <handle>`; browser-cli rejects a handle that does not belong to that named session. WPE supports navigation, URL/title/text, CSS click/fill/type, key press, selector or millisecond wait, interactive DOM labels, broker unlock/fill, and close. `broker-fill` selects the top frame and prints only the field count. It needs a WebDriver scope registered for that driver in Secrets Broker. The snapshot is **not** a full accessibility tree. Unsupported commands return an error and do not use CDP. See [the WPE contract](docs/specs/wpe-webdriver.md) and [operation details](docs/wiki/systems/wpe-webdriver.md), including simulated-driver coverage.
 
 ## Private test seats
 

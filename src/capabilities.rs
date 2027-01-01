@@ -14,6 +14,8 @@ const WPE: &[&str] = &[
     "get text",
     "snapshot -i",
     "wait",
+    "broker-fill",
+    "broker-unlock",
 ];
 const CHROMIUM: &[&str] = &[
     "open",
