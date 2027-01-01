@@ -31,6 +31,8 @@
 
 ## Tests asserting this spec
 
+- `src/wpe/tests.rs` — synthetic WebDriver and broker fixtures check the top-frame command, scope and session ID, and rejection of an HTTP origin before fill.
+
 - `src/wpe/tests.rs` — loopback HTTP fixtures check session capabilities, navigation, URL/title/text getters, fill/type/click/press endpoints, and window selection; local tests check session-file separation, driver-port binding, command locking, wrong-handle rejection, and compact snapshot serialization.
 - `src/wpe/tests.rs` — added loopback fixtures for unique selection, invalid CSS, blocked and delayed readiness, read-only and unsupported text targets, native action success, and no replay after native failure. These fixtures simulate script replies. A separate private WPEWebDriver check on 2026-12-14 used the installed desktop browser, filled `Sample`, clicked Save and read `Sample` from the page output.
 - `tests/wpe_actions.py` — run with the same `--scripts`, `--app` and `--binary` arguments as [the private seat probe](../../README.md#private-test-seats). It starts a private WPEWebDriver, checks the visible Save result and verifies rejected actions leave the page unchanged.

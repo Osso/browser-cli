@@ -26,7 +26,7 @@ src/
 - `attach` sends absolute paths; the daemon reads them in its own host file view. No picker, never submit the form.
 - Daemon errors are relayed verbatim. Never fall back to Chromium or to another tab.
 
-Broker integration is deliberately credential-free: browser-cli sends only a named scope and the selected CDP target or WebDriver session ID to Secrets Broker.
+Broker integration is deliberately credential-free: unlock sends only a scope. Fill also sends the selected CDP target or stored WebDriver session ID.
 
 ## Chromium CDP
 
@@ -70,8 +70,8 @@ Key CDP methods used:
 ## Secrets Broker integration
 
 - Socket/protocol transport belongs to the pinned `secrets-broker-client` crate.
-- `broker.rs` retains exact-host scope mapping and delegates transport to the shared client; `main.rs` retains CDP active-target discovery and passes only scope plus target ID.
-- `broker-unlock --scope SCOPE` requests optional human approval through authd. `--current-origin` resolves the active tab's exact HTTPS hostname through `$XDG_CONFIG_HOME/browser-cli/credential-scopes.json` or `~/.config/browser-cli/credential-scopes.json`.
+- `broker.rs` retains exact-host scope mapping and delegates transport to the shared client; `main.rs` selects the CDP target and `wpe.rs` selects the named WebDriver session and its top frame.
+- `broker-unlock --scope SCOPE` requests optional human approval through authd. `--current-origin` resolves the selected top-level page’s exact HTTPS hostname through `$XDG_CONFIG_HOME/browser-cli/credential-scopes.json` or `~/.config/browser-cli/credential-scopes.json`.
 - The mapping file is a mode-`0600`, current-user-owned regular JSON file from lowercase exact hostname to broker scope. Never add credentials, wildcards, suffix matching, symlinks, or permissive modes.
 - When `--scope` and `--current-origin` are combined, require exact equality. Fail closed for missing, malformed, insecure, unmapped, symlinked, non-regular, foreign-owned, or permissive modes.
 - `broker-fill` first requests the fill. An already-authorized request skips unlock. On `Locked`, request approval once for the resolved exact scope and retry the fill exactly once. Approval denial, approval unavailability, or a second `Locked` response fails closed; never retry approval or fill again.
